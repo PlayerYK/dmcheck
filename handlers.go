@@ -16,6 +16,52 @@ import (
 
 var validKeyword = regexp.MustCompile(`^[a-zA-Z0-9]([a-zA-Z0-9-]*[a-zA-Z0-9])?$`)
 
+func isValidDomainLabel(label string) bool {
+	return len(label) > 0 && len(label) <= 63 && validKeyword.MatchString(label)
+}
+
+// A suffix may contain multiple labels, for example co.uk or com.au. This
+// validates DNS syntax; registry availability is still checked by WHOIS/RDAP.
+func isValidDomainSuffix(suffix string) bool {
+	if len(suffix) == 0 || len(suffix) > 251 {
+		return false
+	}
+	for _, label := range strings.Split(suffix, ".") {
+		if !isValidDomainLabel(label) {
+			return false
+		}
+	}
+	return true
+}
+
+func isValidDomainName(domain string) bool {
+	label, suffix, ok := strings.Cut(domain, ".")
+	return ok && len(domain) <= 253 && isValidDomainLabel(label) && isValidDomainSuffix(suffix)
+}
+
+func searchTLDs(keyword, raw string) ([]string, error) {
+	var tlds []string
+	seen := make(map[string]bool)
+	for _, suffix := range strings.Split(raw, ",") {
+		suffix = normalizeDomain(suffix)
+		if suffix == "" {
+			continue
+		}
+		suffix = strings.TrimPrefix(suffix, ".")
+		if !isValidDomainSuffix(suffix) || len(keyword)+1+len(suffix) > 253 {
+			return nil, fmt.Errorf("invalid TLD: %s", suffix)
+		}
+		if !seen[suffix] {
+			tlds = append(tlds, suffix)
+			seen[suffix] = true
+		}
+	}
+	if len(tlds) == 0 {
+		return append([]string(nil), DefaultTLDs...), nil
+	}
+	return tlds, nil
+}
+
 type ErrorResponse struct {
 	Error string `json:"error"`
 }
@@ -53,28 +99,23 @@ func handleSearch(rdb *redis.Client) http.HandlerFunc {
 			return
 		}
 
-		hasTLD := strings.Contains(keyword, ".") && isAlpha(keyword[strings.LastIndex(keyword, ".")+1:])
-
-		if !hasTLD {
-			if len(keyword) > 63 || !validKeyword.MatchString(keyword) {
-				writeError(w, http.StatusBadRequest, "invalid keyword: only letters, digits and hyphens allowed, max 63 chars")
-				return
-			}
+		hasTLD := strings.Contains(keyword, ".")
+		if hasTLD && !isValidDomainName(keyword) {
+			writeError(w, http.StatusBadRequest, "invalid domain: use valid labels separated by dots, max 253 chars")
+			return
+		}
+		if !hasTLD && !isValidDomainLabel(keyword) {
+			writeError(w, http.StatusBadRequest, "invalid keyword: only letters, digits and hyphens allowed, max 63 chars")
+			return
 		}
 
-		tldParam := strings.TrimSpace(r.URL.Query().Get("tlds"))
 		var tlds []string
 		if !hasTLD {
-			if tldParam != "" {
-				for _, t := range strings.Split(tldParam, ",") {
-					t = normalizeDomain(t)
-					if t != "" {
-						tlds = append(tlds, t)
-					}
-				}
-			}
-			if len(tlds) == 0 {
-				tlds = DefaultTLDs
+			var err error
+			tlds, err = searchTLDs(keyword, r.URL.Query().Get("tlds"))
+			if err != nil {
+				writeError(w, http.StatusBadRequest, err.Error())
+				return
 			}
 		}
 
@@ -197,7 +238,7 @@ func handleWhois(rdb *redis.Client) http.HandlerFunc {
 
 		domain := normalizeDomain(strings.TrimPrefix(r.URL.Path, "/api/whois/"))
 
-		if domain == "" || !strings.Contains(domain, ".") {
+		if !isValidDomainName(domain) {
 			writeError(w, http.StatusBadRequest, "invalid domain")
 			return
 		}
@@ -329,16 +370,4 @@ func filterByStatus(results []DomainResult, status string) []DomainResult {
 		}
 	}
 	return filtered
-}
-
-func isAlpha(s string) bool {
-	if s == "" {
-		return false
-	}
-	for _, c := range s {
-		if !((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')) {
-			return false
-		}
-	}
-	return true
 }

@@ -1,3 +1,14 @@
+# Install this HTTP configuration first, then provision HTTPS for both hosts:
+# sudo certbot --nginx -d dmcheck.app -d www.dmcheck.app
+# The www HTTPS virtual host must use a certificate covering www.dmcheck.app
+# and the same redirect below; an apex-only certificate cannot secure www.
+server {
+    listen 80;
+    server_name www.dmcheck.app;
+
+    return 301 https://dmcheck.app$request_uri;
+}
+
 server {
     listen 80;
     server_name dmcheck.app;

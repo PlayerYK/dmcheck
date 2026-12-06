@@ -11,7 +11,6 @@
     carbon: '<circle cx="12" cy="12" r="5"/><line x1="12" y1="1" x2="12" y2="3"/><line x1="12" y1="21" x2="12" y2="23"/><line x1="4.22" y1="4.22" x2="5.64" y2="5.64"/><line x1="18.36" y1="18.36" x2="19.78" y2="19.78"/><line x1="1" y1="12" x2="3" y2="12"/><line x1="21" y1="12" x2="23" y2="12"/><line x1="4.22" y1="19.78" x2="5.64" y2="18.36"/><line x1="18.36" y1="5.64" x2="19.78" y2="4.22"/>'
   };
   const DOMAIN_LABEL_RE = /^[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?$/;
-  const TLD_RE = /^[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?$/;
 
   const $ = s => document.querySelector(s);
 
@@ -338,15 +337,16 @@
   }
 
   function isValidTld(s) {
-    return s.length > 0 && s.length <= 63 && TLD_RE.test(s);
+    return s.length > 0 && s.length <= 251 && s.split('.').every(isValidLabel);
   }
 
   function parseSearchInput(raw) {
     const compact = raw.replace(/\s+/g, '');
-    const dot = compact.lastIndexOf('.');
+    // The keyword is one label; keep compound suffixes such as co.uk intact.
+    const dot = compact.indexOf('.');
     const suffix = compact.slice(dot + 1);
-    const hasSuffix = dot > 0 && /^[a-zA-Z]{2,}$/.test(suffix);
-    const label = hasSuffix ? raw.slice(0, raw.lastIndexOf('.')) : raw;
+    const hasSuffix = dot > 0 && compact.length <= 253 && isValidTld(suffix);
+    const label = hasSuffix ? raw.slice(0, raw.indexOf('.')) : raw;
     return {
       keyword: hasSuffix ? compact.slice(0, dot) : compact,
       parts: label.trim().split(/\s+/),
@@ -387,7 +387,7 @@
     }
 
     for (var i = 0; i < tlds.length; i++) {
-      if (!isValidTld(tlds[i])) {
+      if (!isValidTld(tlds[i]) || keyword.length + 1 + tlds[i].length > 253) {
         return { message: T('errorInvalidTld').replace('{tld}', tlds[i]), target: tldTextarea };
       }
     }

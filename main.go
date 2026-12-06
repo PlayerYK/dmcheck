@@ -7,6 +7,7 @@ import (
 	"log"
 	"net"
 	"net/http"
+	"net/url"
 	"os/signal"
 	"strings"
 	"syscall"
@@ -50,7 +51,7 @@ func main() {
 	fileServer := http.FileServer(http.FS(staticFS))
 	mux.Handle("/", langMiddleware(fileServer))
 
-	handler := limiter.Middleware(corsMiddleware(mux))
+	handler := canonicalHostMiddleware(limiter.Middleware(corsMiddleware(mux)))
 
 	srv := &http.Server{
 		Addr:         ":" + AppConfig.Port,
@@ -79,6 +80,39 @@ func main() {
 		log.Printf("shutdown error: %v", err)
 	}
 	log.Println("server stopped")
+}
+
+func canonicalHostMiddleware(next http.Handler) http.Handler {
+	canonical, err := url.Parse(AppConfig.SiteURL)
+	if err != nil || (canonical.Scheme != "https" && canonical.Scheme != "http") || canonical.Hostname() == "" || canonical.User != nil {
+		return next
+	}
+	canonicalHostname := strings.ToLower(strings.TrimSuffix(canonical.Hostname(), "."))
+	if strings.HasPrefix(canonicalHostname, "www.") {
+		return next
+	}
+	alias := "www." + canonicalHostname
+
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hostname := r.Host
+		if host, _, err := net.SplitHostPort(hostname); err == nil {
+			hostname = host
+		}
+		if !strings.EqualFold(strings.TrimSuffix(hostname, "."), alias) {
+			next.ServeHTTP(w, r)
+			return
+		}
+
+		// Build from the configured origin, never from Host or forwarded headers.
+		// Keep escaped paths and query values intact when consolidating the alias.
+		target := *canonical
+		target.Path = r.URL.Path
+		target.RawPath = r.URL.RawPath
+		target.RawQuery = r.URL.RawQuery
+		target.ForceQuery = r.URL.ForceQuery
+		target.Fragment = ""
+		http.Redirect(w, r, target.String(), http.StatusMovedPermanently)
+	})
 }
 
 func langMiddleware(fileServer http.Handler) http.Handler {

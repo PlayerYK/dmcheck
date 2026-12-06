@@ -246,10 +246,14 @@ func loadRDAPBootstrap() {
 	}
 }
 
+func registryTLD(domain string) string {
+	return strings.ToLower(domain[strings.LastIndex(domain, ".")+1:])
+}
+
 func getRDAPURL(domain string) (string, bool) {
 	rdapBootstrapOnce.Do(loadRDAPBootstrap)
-	tld := domain[strings.LastIndex(domain, ".")+1:]
-	if base, ok := rdapBootstrap[strings.ToLower(tld)]; ok {
+	tld := registryTLD(domain)
+	if base, ok := rdapBootstrap[tld]; ok {
 		return base + "domain/" + domain, true
 	}
 	return "https://rdap.org/domain/" + domain, false
@@ -363,8 +367,8 @@ func (r *DomainResult) missingInfo() bool {
 }
 
 func CheckDomain(domain string) DomainResult {
-	tld := domain[strings.LastIndex(domain, ".")+1:]
-	server, ok := whoisServers[strings.ToLower(tld)]
+	tld := registryTLD(domain)
+	server, ok := whoisServers[tld]
 
 	var result DomainResult
 	whoisOK := false
