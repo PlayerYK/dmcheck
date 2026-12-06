@@ -74,3 +74,49 @@ li {
     color: var(--c-text2);
     margin-bottom: 0.375rem;
 }
+
+.faq-page .back {
+    display: inline-flex;
+    align-items: center;
+    min-height: 44px;
+    margin-bottom: 1rem;
+}
+
+.faq-languages {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0 1rem;
+    margin-bottom: 1.5rem;
+    padding-bottom: 0.75rem;
+    border-bottom: 1px solid var(--c-border);
+}
+
+.faq-languages a {
+    display: inline-flex;
+    align-items: center;
+    min-height: 44px;
+    font-size: 0.8125rem;
+    color: var(--c-text2);
+    text-underline-offset: 3px;
+}
+
+.faq-languages a[aria-current="page"] {
+    color: var(--c-text);
+    font-weight: 600;
+    text-decoration: none;
+}
+
+.faq-page a:focus-visible {
+    outline: 2px solid var(--c-accent);
+    outline-offset: 3px;
+}
+
+.faq-language-label {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    padding: 0;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+}

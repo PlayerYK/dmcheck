@@ -3,151 +3,61 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>FAQ - dmcheck Domain Availability Checker</title>
-    <meta name="description" content="Answers about dmcheck domain availability results, WHOIS and RDAP sources, unknown results, TLD coverage, caching, privacy, and screenshot previews.">
-    <link rel="canonical" href="https://dmcheck.app/faq.html">
+    <title data-i18n="faqPageTitle">FAQ - dmcheck Domain Availability Checker</title>
+    <meta name="description" data-i18n-content="faqPageDescription" content="Answers about dmcheck domain checks, WHOIS and RDAP data, results, prices, caching, and privacy.">
+    <link rel="canonical" href="{{FAQ_CANONICAL_URL}}">
+    {{FAQ_HREFLANG_LINKS}}
     <link rel="icon" type="image/x-icon" href="/favicon.ico">
     <link rel="icon" type="image/png" sizes="32x32" href="/favicon-32x32.png">
     <link rel="icon" type="image/png" sizes="16x16" href="/favicon-16x16.png">
     <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png">
     <link rel="manifest" href="/site.webmanifest">
-    <link rel="stylesheet" href="/legal.css?v=7">
-    <script type="application/ld+json">
-    {
-      "@context": "https://schema.org",
-      "@type": "FAQPage",
-      "mainEntity": [
-        {
-          "@type": "Question",
-          "name": "What does dmcheck do?",
-          "acceptedAnswer": {
-            "@type": "Answer",
-            "text": "dmcheck checks whether a keyword is available across multiple top-level domains. Results are fetched with WHOIS and RDAP and shown as they arrive, so you do not need to wait for every TLD to finish."
-          }
-        },
-        {
-          "@type": "Question",
-          "name": "Is dmcheck free?",
-          "acceptedAnswer": {
-            "@type": "Answer",
-            "text": "Yes. dmcheck is free to use and does not require registration."
-          }
-        },
-        {
-          "@type": "Question",
-          "name": "Why can a result be unknown?",
-          "acceptedAnswer": {
-            "@type": "Answer",
-            "text": "Some registries respond slowly, rate-limit requests, or return incomplete WHOIS/RDAP data. Unknown means dmcheck could not confirm the status from the available registry response."
-          }
-        },
-        {
-          "@type": "Question",
-          "name": "Is an available result guaranteed?",
-          "acceptedAnswer": {
-            "@type": "Answer",
-            "text": "No. Availability data can lag behind registrar checkout systems, and some domains may require special eligibility or be reserved by the registry. Registrar prices are reference first-year prices and final checkout details are confirmed by the registrar."
-          }
-        },
-        {
-          "@type": "Question",
-          "name": "Where do registrar prices come from?",
-          "acceptedAnswer": {
-            "@type": "Answer",
-            "text": "Registrar price comparisons come from a short-lived local configuration based on registrar pricing pages. Prices are reference first-year registration prices and may not include premium names, taxes, or checkout fees."
-          }
-        },
-        {
-          "@type": "Question",
-          "name": "Which TLDs are checked?",
-          "acceptedAnswer": {
-            "@type": "Answer",
-            "text": "The default set includes common TLDs such as .com, .ai, .io, .org, .net, .app, .dev, and more. You can edit the TLD list before searching and add one TLD per line."
-          }
-        },
-        {
-          "@type": "Question",
-          "name": "Where does the data come from?",
-          "acceptedAnswer": {
-            "@type": "Answer",
-            "text": "Domain status queries are sent to public WHOIS and RDAP registry services. Registered domain details may include registrar, dates, DNS servers, status codes, and raw WHOIS data when available."
-          }
-        },
-        {
-          "@type": "Question",
-          "name": "How does caching work?",
-          "acceptedAnswer": {
-            "@type": "Answer",
-            "text": "Registered and reserved domains can be cached to make repeat searches faster. Available domains are better treated as live results because their status can change quickly."
-          }
-        },
-        {
-          "@type": "Question",
-          "name": "When is the screenshot preview loaded?",
-          "acceptedAnswer": {
-            "@type": "Answer",
-            "text": "The screenshot and favicon previews are optional and load only after you click the screenshot button in a registered domain's detail panel. Those requests are sent to screenshot.domains and favicon.im."
-          }
-        },
-        {
-          "@type": "Question",
-          "name": "Do you log my queries?",
-          "acceptedAnswer": {
-            "@type": "Answer",
-            "text": "dmcheck does not store query keywords linked to user identity. Server logs are used for troubleshooting, and anonymous analytics may be used to understand traffic."
-          }
-        },
-        {
-          "@type": "Question",
-          "name": "Do you offer an API?",
-          "acceptedAnswer": {
-            "@type": "Answer",
-            "text": "There is no public API at the moment."
-          }
-        }
-      ]
-    }
-    </script>
+    <link rel="stylesheet" href="/legal.css?v=8">
+    <script type="application/ld+json">{{FAQ_JSONLD}}</script>
     <script>!function(){var t=localStorage.getItem('dq_theme');if(t==='carbon')document.documentElement.setAttribute('data-theme','carbon')}()</script>
 </head>
-<body>
+<body class="faq-page">
     <article>
-        <a href="/" class="back">&larr; Domain Availability Checker</a>
-        <h1>Frequently Asked Questions</h1>
-        <p class="updated">Last updated: May 2026</p>
+        <a href="{{FAQ_HOME_PATH}}" class="back">&larr; <span data-i18n="faqBack">Domain Availability Checker</span></a>
+        <nav class="faq-languages" aria-labelledby="faq-language-label">
+            <span id="faq-language-label" class="faq-language-label" data-i18n="faqLanguage">Language</span>
+            {{FAQ_LANG_LINKS}}
+        </nav>
+        <h1 data-i18n="faqHeading">Frequently Asked Questions</h1>
+        <p class="updated" data-i18n="faqUpdated">Last updated: December 6, 2026</p>
 
-        <h2>What does dmcheck do?</h2>
-        <p>dmcheck checks whether a keyword is available across multiple top-level domains. Results are fetched with WHOIS and RDAP and shown as they arrive, so you do not need to wait for every TLD to finish.</p>
+        <h2 data-i18n="faqWhat">What does dmcheck do?</h2>
+        <p data-i18n="faqWhatAnswer">Enter a keyword to check domain registration status across multiple extensions. WHOIS and RDAP results appear as each registry responds, so you do not need to wait for every extension to finish.</p>
 
-        <h2>Is dmcheck free?</h2>
-        <p>Yes. dmcheck is free to use and does not require registration.</p>
+        <h2 data-i18n="faqFree">Is dmcheck free?</h2>
+        <p data-i18n="faqFreeAnswer">Yes. dmcheck is free to use and does not require registration. Requests are rate-limited to keep the service available for everyone.</p>
 
-        <h2>Why can a result be unknown?</h2>
-        <p>Some registries respond slowly, rate-limit requests, or return incomplete WHOIS/RDAP data. Unknown means dmcheck could not confirm the status from the available registry response.</p>
+        <h2 data-i18n="faqUnknown">Why can a result be unknown?</h2>
+        <p data-i18n="faqUnknownAnswer">Some registries respond slowly, rate-limit requests, or return incomplete WHOIS/RDAP data. Unknown means dmcheck could not confirm the status. Opening the detail panel triggers a fresh lookup, which may return more information.</p>
 
-        <h2>Is an available result guaranteed?</h2>
-        <p>No. Availability data can lag behind registrar checkout systems, and some domains may require special eligibility or be reserved by the registry. Registrar prices are reference first-year prices and final checkout details are confirmed by the registrar.</p>
+        <h2 data-i18n="faqAvailableReal">Does an available result guarantee I can register the domain?</h2>
+        <p data-i18n="faqAvailableRealAnswer">No. Registry data can lag behind registrar checkout systems, and some domains may be reserved or have eligibility requirements. Confirm availability, premium pricing, taxes, fees, and final registration conditions with the registrar before buying.</p>
 
-        <h2>Where do registrar prices come from?</h2>
-        <p>Registrar price comparisons come from a short-lived local configuration based on registrar pricing pages. Prices are reference first-year registration prices and may not include premium names, taxes, or checkout fees.</p>
+        <h2 data-i18n="faqPrices">Where do registrar prices come from?</h2>
+        <p data-i18n="faqPricesAnswer">Prices are reference first-year registration prices collected from registrar pricing pages. Renewal prices are shown when available. These references may exclude premium names, taxes, and checkout fees. The comparison panel shows the source and update date; the registrar confirms the final price.</p>
 
-        <h2>Which TLDs are checked?</h2>
-        <p>The default set includes common TLDs such as .com, .ai, .io, .org, .net, .app, .dev, and more. You can edit the TLD list before searching and add one TLD per line.</p>
+        <h2 data-i18n="faqTLDs">Which domain extensions are supported?</h2>
+        <p data-i18n="faqTLDsAnswer1">dmcheck supports queries across 1,000+ domain extensions through WHOIS and RDAP, including .com, .ai, .io and multi-part suffixes such as .co.uk and .com.au. The default list has 15 common extensions. Click &quot;Edit TLDs&quot; to enter one suffix per line; your custom list is saved in your browser. Some registries may not return a confirmed status.</p>
 
-        <h2>Where does the data come from?</h2>
-        <p>Domain status queries are sent to public WHOIS and RDAP registry services. Registered domain details may include registrar, dates, DNS servers, status codes, and raw WHOIS data when available.</p>
+        <h2 data-i18n="faqSource">Where does the data come from?</h2>
+        <p data-i18n="faqSourceAnswer">Domain status queries are sent to public registry WHOIS and RDAP services. Registered-domain details may include the registrar, registration and expiry dates, nameservers, status codes, and raw WHOIS data when available.</p>
 
-        <h2>How does caching work?</h2>
-        <p>Registered and reserved domains can be cached to make repeat searches faster. Available domains are better treated as live results because their status can change quickly.</p>
+        <h2 data-i18n="faqCache">How does caching work?</h2>
+        <p data-i18n="faqCacheAnswer">Registered and reserved domain results can be cached to speed up repeat searches. Available results are not cached by default because their status can change quickly. The detail panel requests a fresh lookup after showing any cached preview.</p>
 
-        <h2>When is the screenshot preview loaded?</h2>
-        <p>The screenshot and favicon previews are optional and load only after you click the screenshot button in a registered domain's detail panel. Those requests are sent to screenshot.domains and favicon.im.</p>
+        <h2 data-i18n="faqScreenshot">When is the website screenshot preview loaded?</h2>
+        <p data-i18n="faqScreenshotAnswer">Website screenshots and favicons are optional. They load only after you click &quot;Load screenshot&quot; in a registered domain&#x27;s detail panel. The domain is then sent to screenshot.domains for the screenshot and favicon.im for the favicon.</p>
 
-        <h2>Do you log my queries?</h2>
-        <p>dmcheck does not store query keywords linked to user identity. Server logs are used for troubleshooting, and anonymous analytics may be used to understand traffic.</p>
+        <h2 data-i18n="faqPrivacy">Do you log my queries?</h2>
+        <p data-i18n="faqPrivacyAnswer">dmcheck does not store query keywords linked to user identity. Server logs are used for troubleshooting, and anonymous analytics may be used to understand traffic.</p>
 
-        <h2>Do you offer an API?</h2>
-        <p>There is no public API at the moment.</p>
+        <h2 data-i18n="faqAPI">Do you offer an API?</h2>
+        <p data-i18n="faqAPIAnswer">There is no public API at the moment.</p>
     </article>
 </body>
 </html>

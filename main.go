@@ -123,6 +123,10 @@ func langMiddleware(fileServer http.Handler) http.Handler {
 			serveLangPage(w, "en")
 			return
 		}
+		if path == "faq.html" {
+			serveFAQPage(w, "en")
+			return
+		}
 
 		parts := strings.SplitN(path, "/", 2)
 		if len(parts) >= 1 && supportedLangs[parts[0]] {
@@ -132,6 +136,10 @@ func langMiddleware(fileServer http.Handler) http.Handler {
 			}
 			if rest == "" || rest == "index.html" {
 				serveLangPage(w, parts[0])
+				return
+			}
+			if rest == "faq.html" {
+				serveFAQPage(w, parts[0])
 				return
 			}
 			r.URL.Path = "/" + rest
@@ -144,6 +152,15 @@ func serveLangPage(w http.ResponseWriter, lang string) {
 	page, ok := langPages[lang]
 	if !ok {
 		page = langPages["en"]
+	}
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.Write(page)
+}
+
+func serveFAQPage(w http.ResponseWriter, lang string) {
+	page, ok := faqPages[lang]
+	if !ok {
+		page = faqPages["en"]
 	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Write(page)

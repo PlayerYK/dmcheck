@@ -22,6 +22,21 @@ var htmlLangMap = map[string]string{
 }
 
 var langPages map[string][]byte
+var faqPages map[string][]byte
+
+var faqTranslationKeys = [][2]string{
+	{"faqWhat", "faqWhatAnswer"},
+	{"faqFree", "faqFreeAnswer"},
+	{"faqUnknown", "faqUnknownAnswer"},
+	{"faqAvailableReal", "faqAvailableRealAnswer"},
+	{"faqPrices", "faqPricesAnswer"},
+	{"faqTLDs", "faqTLDsAnswer1"},
+	{"faqSource", "faqSourceAnswer"},
+	{"faqCache", "faqCacheAnswer"},
+	{"faqScreenshot", "faqScreenshotAnswer"},
+	{"faqPrivacy", "faqPrivacyAnswer"},
+	{"faqAPI", "faqAPIAnswer"},
+}
 
 func buildLangPages(sfs fs.FS) {
 	tpl, err := fs.ReadFile(sfs, "index.html")
@@ -29,26 +44,35 @@ func buildLangPages(sfs fs.FS) {
 		log.Fatalf("Cannot read embedded index.html: %v", err)
 	}
 	template := string(tpl)
+	faqTpl, err := fs.ReadFile(sfs, "faq.html")
+	if err != nil {
+		log.Fatalf("Cannot read embedded faq.html: %v", err)
+	}
 
 	langPages = make(map[string][]byte, len(allLangs))
+	faqPages = make(map[string][]byte, len(allLangs))
 	for _, lang := range allLangs {
 		data, err := fs.ReadFile(sfs, "lang/"+lang+".json")
 		if err != nil {
 			log.Printf("Warning: lang/%s.json not found, using template as-is", lang)
 			langPages[lang] = tpl
+			faqPages[lang] = faqTpl
 			continue
 		}
 		var tr map[string]string
 		if err := json.Unmarshal(data, &tr); err != nil {
 			log.Printf("Warning: invalid lang/%s.json: %v", lang, err)
 			langPages[lang] = tpl
+			faqPages[lang] = faqTpl
 			continue
 		}
 		page := renderTemplate(template, tr, lang)
+		faqPage := renderFAQTemplate(string(faqTpl), tr, lang)
 		if AppConfig.GAID != "" {
 			page = injectGA(page, AppConfig.GAID)
 		}
 		langPages[lang] = []byte(page)
+		faqPages[lang] = []byte(faqPage)
 		log.Printf("Built %s page (%d bytes)", lang, len(langPages[lang]))
 	}
 }
@@ -80,14 +104,76 @@ func renderTemplate(tpl string, tr map[string]string, lang string) string {
 }
 
 func replaceSEOPlaceholders(html, lang string) string {
-	path := "/"
-	if lang != "en" {
-		path = "/" + lang + "/"
-	}
+	path := languageHomePath(lang)
 	html = strings.ReplaceAll(html, "{{SITE_URL}}", AppConfig.SiteURL)
 	html = strings.ReplaceAll(html, "{{CANONICAL_URL}}", AppConfig.SiteURL+path)
 	html = strings.ReplaceAll(html, "{{APP_VERSION}}", appVersion())
+	html = strings.ReplaceAll(html, "{{FAQ_URL}}", faqPath(lang))
 	return html
+}
+
+func languageHomePath(lang string) string {
+	if lang == "en" {
+		return "/"
+	}
+	return "/" + lang + "/"
+}
+
+func faqPath(lang string) string {
+	return languageHomePath(lang) + "faq.html"
+}
+
+func renderFAQTemplate(tpl string, tr map[string]string, lang string) string {
+	page := renderTemplate(tpl, tr, lang)
+	origin := strings.TrimRight(AppConfig.SiteURL, "/")
+	var links, alternates strings.Builder
+	labels := map[string]string{
+		"en": "English", "zh": "中文", "ja": "日本語", "ko": "한국어", "es": "Español",
+	}
+	for _, target := range allLangs {
+		code := htmlLangMap[target]
+		links.WriteString(`<a href="` + faqPath(target) + `" lang="` + code + `" hreflang="` + code + `"`)
+		if target == lang {
+			links.WriteString(` aria-current="page"`)
+		}
+		links.WriteString(`>` + labels[target] + `</a>` + "\n")
+		alternates.WriteString(`<link rel="alternate" hreflang="` + code + `" href="` + escapeHTML(origin+faqPath(target)) + `">` + "\n")
+	}
+	alternates.WriteString(`<link rel="alternate" hreflang="x-default" href="` + escapeHTML(origin+faqPath("en")) + `">`)
+	return strings.NewReplacer(
+		"{{FAQ_JSONLD}}", faqJSONLD(tr, lang),
+		"{{FAQ_CANONICAL_URL}}", escapeHTML(origin+faqPath(lang)),
+		"{{FAQ_HOME_PATH}}", languageHomePath(lang),
+		"{{FAQ_LANG_LINKS}}", links.String(),
+		"{{FAQ_HREFLANG_LINKS}}", alternates.String(),
+	).Replace(page)
+}
+
+func faqJSONLD(tr map[string]string, lang string) string {
+	type answer struct {
+		Type string `json:"@type"`
+		Text string `json:"text"`
+	}
+	type question struct {
+		Type           string `json:"@type"`
+		Name           string `json:"name"`
+		AcceptedAnswer answer `json:"acceptedAnswer"`
+	}
+	data := struct {
+		Context    string     `json:"@context"`
+		Type       string     `json:"@type"`
+		InLanguage string     `json:"inLanguage"`
+		MainEntity []question `json:"mainEntity"`
+	}{Context: "https://schema.org", Type: "FAQPage", InLanguage: htmlLangMap[lang]}
+	for _, keys := range faqTranslationKeys {
+		data.MainEntity = append(data.MainEntity, question{
+			Type: "Question", Name: tr[keys[0]], AcceptedAnswer: answer{Type: "Answer", Text: tr[keys[1]]},
+		})
+	}
+	// The structure contains only strings and slices, so Marshal cannot fail.
+	// Its default HTML escaping also prevents translations from closing script.
+	encoded, _ := json.Marshal(data)
+	return string(encoded)
 }
 
 func appVersion() string {
