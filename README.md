@@ -2,29 +2,24 @@
 
 Languages: English | [简体中文](README.zh-CN.md)
 
-**[dmcheck.app](https://dmcheck.app)** — Free domain availability checker powered by WHOIS & RDAP.
-
-Enter a keyword, instantly check whether domains across multiple TLDs are available — results stream back in real time.
+**[dmcheck.app](https://dmcheck.app)** offers free domain availability checks across multiple suffixes and compares registrar prices for available names.
 
 ## Features
 
-- **Real-time streaming** — results appear one by one via SSE, no waiting for all queries to finish
-- **WHOIS + RDAP** — direct queries to registry WHOIS servers (port 43) with RDAP fallback via IANA bootstrap
-- **83 TLDs** preconfigured with WHOIS servers; 1000+ TLDs supported via RDAP fallback
-- **Customizable TLD list** — users can edit their TLD list in-browser (saved to localStorage)
-- **Domain detail panel** — registration dates, registrar, DNS servers, status codes, raw WHOIS, optional site screenshot & favicon
-- **Optional registrar links and price comparison** — when enabled, available domains can show configured registrar links, first-year USD reference prices, and a detail-drawer comparison
-- **Reserved domain detection** — identifies registry-reserved domains separately from registered or available
-- **Multi-language** — English (default), 中文, 日本語, 한국어, Español
-- **Redis caching** — optional; gracefully degrades to no-cache mode
-- **Rate limiting** — IP-based token bucket to prevent abuse
-- **Single binary** — all static assets embedded via `go:embed`
+- **Search and preview** — Enter a keyword or a name with a suffix, such as `my site.com`. The preview shows how the words join and which suffix you entered. You can edit and reorder the 15 default suffixes. Changes are saved in the browser.
+- **Streaming results** — Each result appears as it arrives, and a name entered with a suffix is pinned first. Once the search finishes, available names lead the remaining results. The list distinguishes registered, registry-reserved, and unknown names and shows registration dates when available.
+- **Details on demand** — Open a result to see its registrar, registration date, nameservers, status codes, and raw WHOIS where available. The drawer can show cached details while it loads a fresh lookup. Site screenshots and favicons load on demand.
+- **Registrar comparison** — The live site shows the lowest listed first-year price for available domains with quotes. Open the comparison drawer to see USD registration and renewal prices where listed, along with price sources and registration links.
+- **Shareable results** — Preview a compact PNG of the results, then copy, download, or share it where supported.
+- **Interface** — Graphite and Carbon themes, a separate FAQ, and five languages (English, 中文, 日本語, 한국어, Español).
+
+The Go service uses registry WHOIS and IANA-bootstrapped RDAP, with 83 suffixes mapped to WHOIS servers. It streams results over SSE, rate-limits requests by IP, and can cache results in Redis. The frontend and default configuration ship in a single binary.
 
 ## Quick Start
 
 ### Prerequisites
 
-- Go 1.21+
+- Go 1.25.6+
 - (Optional) Node.js 18+ for refreshing registrar price references
 - (Optional) Redis for caching
 
@@ -57,24 +52,18 @@ go build -o dmcheck .
 
 ### Registrar links and price comparison
 
-dmcheck can run as a plain domain availability checker with no registrar data. This is the default mode and only requires Go. In this mode, `config/registrar-prices.json` is ignored, API responses omit `registration_options`, and the UI does not show registrar actions or price comparison.
+Self-hosted installations start in availability-only mode. Set `REGISTRAR_PRICES_ENABLED=true` to include `registration_options` for available names. The comparison uses reference prices by suffix, sorted by first-year registration price. For suffixes without quotes, dmcheck shows registrar links. Confirm the final price and registration terms with the registrar.
 
-Set `REGISTRAR_PRICES_ENABLED=true` to enable the optional registrar module. When enabled, available-domain results include registrar search/register links, first-year USD reference prices where available, and the comparison drawer in the UI.
+The 2026-11-06 snapshot in `config/registrar-prices.json` has 6 registrar channels. Four provide prices across 1,183 suffixes, including 497 multi-label suffixes.
 
-`config/registrar-prices.json` contains two related but separate things: enabled registrar channels for outbound registration/search links, and automated price rows for the comparison UI. A registrar can be available as a link-only channel even when it is not used for automated pricing.
-
-The 2026-11-06 snapshot in `config/registrar-prices.json` has 6 enabled registrar channels and covers 1,183 suffixes, including 497 multi-label suffixes.
-
-| Registrar | User-facing channel | Automated price rows | Update mode | Notes |
-| --------- | ------------------- | -------------------- | ----------- | ----- |
-| Cloudflare Registrar | Registration dashboard link and price comparison | 418 | Official public pricing page | Includes published first-year promotions. |
-| Porkbun | Registration/search link and price comparison | 638 | Official public pricing page | Used for broad TLD coverage. |
-| Namecheap | Registration/search link | 0 | Link only | Public pricing pages block scripted refresh and the official pricing API requires account credentials. |
-| Spaceship | Registration/search link | 0 | Link only | A public domain pricing page exists at `https://www.spaceship.com/domains/` and exposes more rows through a "See more" UI, but the unattended updater receives Cloudflare verification from Node, curl, and headless Chrome. The official API also requires key/secret credentials, so this stays link-only until there is a stable non-interactive source. |
-| Dynadot | Registration/search link and price comparison | 816 | Official public pricing page | Used for broad TLD coverage, including many multi-label TLDs. |
-| OVHcloud | Registration/search link and price comparison | 900 | Worldwide USD pricing page | Includes published first-year promotions. |
-
-NameSilo and GoDaddy have been evaluated but are not enabled channels in the current config. They are kept out until we have a stable unattended source or an intentional credential-backed integration.
+| Registrar | Priced suffixes | Channel |
+| --------- | --------------: | ------- |
+| Cloudflare Registrar | 418 | Price comparison and registration dashboard |
+| Porkbun | 638 | Price comparison and registration search |
+| Dynadot | 816 | Price comparison and registration search |
+| OVHcloud | 900 | Price comparison and registration search using the Worldwide USD price list |
+| Namecheap | 0 | Registration search link |
+| Spaceship | 0 | Registration search link |
 
 ### Updating registrar price references
 
@@ -87,11 +76,6 @@ node scripts/update-registrar-prices.mjs --dry-run
 - Run the command again without `--dry-run` to write `config/registrar-prices.json`. Use `--date=YYYY-MM-DD` to set the snapshot date explicitly.
 - The script fetches official USD price pages from Cloudflare, Porkbun, Dynadot, and OVHcloud. Cloudflare and OVHcloud price rows are rebuilt from quotes that include both registration and renewal.
 - The price table is written only when all sources pass their minimum row counts (Cloudflare 300, Porkbun 100, Dynadot 300, and OVHcloud 600). Review the printed coverage before committing the generated file.
-
-If a source starts failing consistently, leave it out of automated pricing until it has a stable public feed again.
-
-Pricing from Namecheap, NameSilo, Spaceship, and GoDaddy still requires account or API credentials, browser interaction, or a source that allows scripted access.
-
 
 ### Environment variables
 
@@ -187,9 +171,9 @@ sudo certbot --nginx -d dmcheck.app
 
 Certbot will modify the Nginx config to add SSL listeners, redirect HTTP→HTTPS, and set up auto-renewal.
 
-### 5. GitHub Actions auto-deploy
+### 4. GitHub Actions auto-deploy
 
-The workflow in `.github/workflows/deploy.yml` automatically builds and deploys on every push to `publish`.
+`main` is the default branch. The workflow in `.github/workflows/deploy.yml` builds and deploys on every push to `publish`. The site footer and `app-version` metadata show the running build.
 
 Add these secrets in your GitHub repo (Settings → Secrets → Actions):
 
@@ -204,7 +188,7 @@ Add these secrets in your GitHub repo (Settings → Secrets → Actions):
 
 Flow: `git push origin publish` → GitHub Actions builds `linux/amd64` binary → `scp` to VPS → `systemctl restart dmcheck`. The workflow deploys the binary only; it does not upload or overwrite `/opt/dmcheck/dmcheck.env`.
 
-### 6. Environment variables on VPS
+### 5. Environment variables on VPS
 
 Edit the environment file loaded by systemd. This is a persistent server-side file, not a committed repo file:
 
