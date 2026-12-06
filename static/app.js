@@ -91,13 +91,13 @@
   async function loadTranslations(lang) {
     if (lang === 'en') {
       try {
-        const res = await fetch('/lang/en.json');
+        const res = await fetch('/lang/en.json?v=30');
         if (res.ok) translations = await res.json();
       } catch (_) {}
       return;
     }
     try {
-      const res = await fetch('/lang/' + lang + '.json');
+      const res = await fetch('/lang/' + lang + '.json?v=30');
       if (res.ok) translations = await res.json();
     } catch (_) {}
   }

@@ -1,6 +1,6 @@
 {
   "pageTitle": "dmcheck - 無料ドメイン空き状況チェッカー",
-  "metaDescription": ".com、.ai、.io とカスタムTLDのドメイン空き状況を WHOIS・RDAP で素早く確認。無料、登録不要。",
+  "metaDescription": ".com・.ai・.io・.co.uk など1,000種類以上のドメイン拡張子の登録状況を無料で検索。1つのキーワードで複数の拡張子を確認でき、WHOIS・RDAP の結果を順次表示。会員登録不要。",
   "heroTitle": "ドメイン空き状況チェッカー",
   "heroSubtitle": "キーワードを入力して、結果をすばやく確認。",
   "searchPlaceholder": "キーワードを入力してドメインを検索",
@@ -124,7 +124,7 @@
   "tldLines": "行数",
   "tldUnique": "ユニーク",
   "tldInvalid": "無効",
-  "seoLead": ".com、.ai、.io とカスタムTLDに対応した無料ドメイン空き状況チェッカー。結果は WHOIS・RDAP データを使い、各レジストリの応答に合わせて更新されます。",
+  "seoLead": "1,000種類以上のドメイン拡張子を検索できます。.com・.ai・.io に加え、.co.uk・.com.au など複数のラベルからなる拡張子にも対応。キーワードを1つ入力するだけで、複数の拡張子の登録状況をまとめて確認できます。無料・会員登録不要。WHOIS・RDAP の結果を順次表示します。",
   "resultHeaderDomain": "ドメイン",
   "resultHeaderResult": "結果",
   "progressComplete": "完了",

@@ -1,6 +1,6 @@
 {
   "pageTitle": "dmcheck - Verificador gratuito de dominios",
-  "metaDescription": "Verifique la disponibilidad de dominios en .com, .ai, .io y TLDs personalizados con WHOIS y RDAP. Rápido, gratis y sin registro.",
+  "metaDescription": "Consulte dominios con más de 1.000 extensiones, como .com, .ai, .io y .co.uk. Compruebe varias con una palabra clave. WHOIS y RDAP gratis, sin registro.",
   "heroTitle": "Verificador de disponibilidad de dominios",
   "heroSubtitle": "Ingrese una palabra clave. Revise los resultados.",
   "searchPlaceholder": "Ingrese una palabra clave para buscar dominios",
@@ -124,7 +124,7 @@
   "tldLines": "Líneas",
   "tldUnique": "Únicos",
   "tldInvalid": "Inválidos",
-  "seoLead": "Verificador gratuito de disponibilidad de dominios para .com, .ai, .io y listas TLD personalizadas. Los resultados usan datos WHOIS y RDAP y se actualizan según responde cada registro.",
+  "seoLead": "Consulte más de 1.000 extensiones de dominio, incluidas .com, .ai, .io y extensiones compuestas como .co.uk y .com.au. Introduzca una palabra clave para comprobar varias extensiones a la vez. Gratis y sin registro, con resultados WHOIS y RDAP que aparecen a medida que llegan.",
   "resultHeaderDomain": "Dominio",
   "resultHeaderResult": "Resultado",
   "progressComplete": "completo",

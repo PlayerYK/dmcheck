@@ -1,6 +1,6 @@
 {
   "pageTitle": "dmcheck - 무료 도메인 등록 가능 여부 확인",
-  "metaDescription": ".com, .ai, .io 및 사용자 지정 TLD의 도메인 등록 가능 여부를 WHOIS와 RDAP으로 빠르게 확인하세요. 무료, 가입 불필요.",
+  "metaDescription": ".com, .ai, .io, .co.uk 등 1,000개 이상의 도메인 확장자를 무료로 검색하세요. 키워드 하나로 여러 확장자의 WHOIS와 RDAP 결과를 확인하세요. 가입이 필요 없습니다.",
   "heroTitle": "도메인 등록 가능 여부 확인",
   "heroSubtitle": "키워드를 입력하고 결과를 빠르게 확인하세요.",
   "searchPlaceholder": "키워드를 입력하여 도메인 검색",
@@ -124,7 +124,7 @@
   "tldLines": "줄 수",
   "tldUnique": "고유",
   "tldInvalid": "유효하지 않음",
-  "seoLead": ".com, .ai, .io 및 사용자 지정 TLD 목록을 위한 무료 도메인 등록 가능 여부 확인 도구입니다. 결과는 WHOIS와 RDAP 데이터를 사용하며 레지스트리 응답에 따라 업데이트됩니다.",
+  "seoLead": "1,000개 이상의 도메인 확장자를 검색하세요. .com, .ai, .io뿐 아니라 .co.uk, .com.au 같은 복합 확장자도 지원합니다. 키워드 하나로 여러 확장자의 등록 가능 여부를 한 번에 확인할 수 있습니다. 가입 없이 무료로 이용하며, WHOIS와 RDAP 결과를 받는 대로 표시합니다.",
   "resultHeaderDomain": "도메인",
   "resultHeaderResult": "결과",
   "progressComplete": "완료",

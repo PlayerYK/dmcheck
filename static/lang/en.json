@@ -1,6 +1,6 @@
 {
   "pageTitle": "dmcheck - Free Domain Availability Checker",
-  "metaDescription": "Check domain availability across .com, .ai, .io and custom TLD lists with WHOIS and RDAP results. Fast, free, no signup required.",
+  "metaDescription": "Check domains across 1,000+ extensions, including .com, .ai, .io and .co.uk. Search multiple extensions with one keyword. Free WHOIS and RDAP results, no signup.",
   "heroTitle": "Domain availability checker",
   "heroSubtitle": "Enter a keyword. Scan the results.",
   "searchPlaceholder": "Enter keyword to check domains",
@@ -124,7 +124,7 @@
   "tldLines": "Lines",
   "tldUnique": "Unique",
   "tldInvalid": "Invalid",
-  "seoLead": "Free domain availability checker for .com, .ai, .io and custom TLD lists. Results use WHOIS and RDAP data and update as each registry responds.",
+  "seoLead": "Search 1,000+ domain extensions, including .com, .ai, .io and multi-part suffixes such as .co.uk and .com.au. Enter one keyword to check multiple extensions at once. Free, no signup, with WHOIS and RDAP results shown as they arrive.",
   "resultHeaderDomain": "Domain",
   "resultHeaderResult": "Result",
   "progressComplete": "complete",
