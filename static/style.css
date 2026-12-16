@@ -502,7 +502,11 @@ h1 {
       background: color-mix(in oklch, var(--hairline) 82%, transparent);
     }
     .error-section {
-      margin: 18px 0;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      margin: 18px 0 0;
       border: 1px solid var(--hairline);
       border-radius: var(--radius);
       background: var(--surface);
@@ -511,11 +515,13 @@ h1 {
       box-shadow: var(--shadow);
     }
     .error-msg {
-      margin: 0 0 12px;
+      margin: 0;
+      color: var(--ink);
       font-size: 14px;
     }
-    #errorDismiss {
-      min-height: 34px;
+    #retrySearch {
+      flex-shrink: 0;
+      min-height: 40px;
       border: 1px solid var(--hairline);
       border-radius: var(--radius);
       background: var(--surface-2);
@@ -617,6 +623,8 @@ h1 {
       min-width: 0;
     }
     .ledger-title strong {
+      overflow: hidden;
+      text-overflow: ellipsis;
       font-size: 18px;
       letter-spacing: 0;
     }
@@ -767,7 +775,18 @@ h1 {
       white-space: nowrap;
     }
     .domain-row.available .domain-name { color: var(--green); }
-    .domain-row.unknown .domain-name { color: var(--muted); }
+    .domain-row.unknown .domain-name,
+    .domain-row.pending .domain-name,
+    .domain-row.interrupted .domain-name { color: var(--muted); }
+    .result-value.pending {
+      background: transparent;
+      border-color: transparent;
+      font-weight: 500;
+    }
+    .result-value.interrupted {
+      color: var(--reserved);
+      background: var(--reserved-soft);
+    }
     .tld-note {
       color: var(--muted);
       font-size: 11px;
@@ -1714,7 +1733,17 @@ h1 {
         overflow-y: auto;
       }
       .ledger-toolbar {
-        grid-template-columns: 1fr;
+        grid-template-columns: minmax(0, 1fr);
+        gap: 10px;
+      }
+      .ledger-title {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr) auto;
+        row-gap: 4px;
+      }
+      .ledger-title #statsLine {
+        grid-column: 1 / -1;
+        white-space: normal;
       }
       .ledger-actions {
         justify-content: stretch;

@@ -18,9 +18,6 @@
   const form = $('#searchForm');
   const input = $('#keyword');
   const queryPreview = $('#queryPreview');
-  const searchBtn = $('#searchBtn');
-  const btnText = searchBtn.querySelector('.btn-text');
-  const btnSpinner = searchBtn.querySelector('.btn-spinner');
   const tldToggle = $('#tldToggle');
   const tldToggleButtons = Array.from(document.querySelectorAll('[data-tld-toggle]'));
   const tldEditor = $('#tldEditor');
@@ -28,8 +25,6 @@
   const resultsSection = $('#resultsSection');
   const statsLine = $('#statsLine');
   const resultsList = $('#resultsList');
-  const loadingSection = $('#loadingSection');
-  const loadingText = $('#loadingText');
   const ledgerTitle = $('#ledgerTitle');
   const progressText = $('#progressText');
   const progressCount = $('#progressCount');
@@ -61,14 +56,10 @@
   const uniqueCount = $('#uniqueCount');
   const invalidCount = $('#invalidCount');
 
-  let allResults = [];
-  let activeSource = null;
+  let currentSearch = null;
   let activeRow = null;
   let panelRestoreTarget = null;
-  let panelRequestSeq = 0;
-  let currentSearch = { keyword: '', parts: [], suffix: '', pinnedDomain: '' };
-  let currentExpected = DEFAULT_TLDS.length;
-  let currentReceived = DEFAULT_TLDS.length;
+  let panelRequest = null;
   let activeSnapshotBlob = null;
   let activeSnapshotFileName = '';
   let activeSnapshotUrl = '';
@@ -91,13 +82,13 @@
   async function loadTranslations(lang) {
     if (lang === 'en') {
       try {
-        const res = await fetch('/lang/en.json?v=31');
+        const res = await fetch('/lang/en.json?v=32');
         if (res.ok) translations = await res.json();
       } catch (_) {}
       return;
     }
     try {
-      const res = await fetch('/lang/' + lang + '.json?v=31');
+      const res = await fetch('/lang/' + lang + '.json?v=32');
       if (res.ok) translations = await res.json();
     } catch (_) {}
   }
@@ -218,7 +209,7 @@
     tldTextarea.addEventListener('input', clearFormError);
     panelClose.addEventListener('click', () => closePanel(true));
     panelOverlay.addEventListener('click', closePanel);
-    $('#errorDismiss').addEventListener('click', () => setState('idle'));
+    $('#retrySearch').addEventListener('click', () => requestMissing(currentSearch));
     input.addEventListener('input', event => {
       if (clearBtn) clearBtn.hidden = !input.value;
       clearFormError();
@@ -423,120 +414,131 @@
       return;
     }
 
-    if (activeSource) { activeSource.close(); activeSource = null; }
-
     if (!tldEditor.hidden) setTldEditorOpen(false);
-
     clearFormError();
-    allResults = [];
-    resultsList.innerHTML = '';
-    closePanel(false);
 
-    const searchTlds = suffix && !tlds.includes(suffix) ? [suffix, ...tlds] : tlds;
-    currentSearch = {
-      ...search,
-      pinnedDomain: suffix ? searchKeyword.toLowerCase() + '.' + suffix : ''
-    };
-    currentExpected = searchTlds.length;
-    currentReceived = 0;
-    if (ledgerTitle) ledgerTitle.textContent = searchKeyword;
-    updateStats(0, currentExpected);
-    setState('streaming');
-
-    let url = '/api/search?keyword=' + encodeURIComponent(searchKeyword) + '&stream=true';
-    url += '&tlds=' + encodeURIComponent(searchTlds.join(','));
-
-    const totalExpected = searchTlds.length;
-    let received = 0;
-
-    const source = new EventSource(url);
-    activeSource = source;
-
-    source.addEventListener('message', e => {
-      try {
-        const result = JSON.parse(e.data);
-        allResults.push(result);
-        received++;
-        currentReceived = received;
-        appendRow(result);
-        updateStats(received, totalExpected);
-        if (loadingText) {
-          loadingText.textContent = T('loadingProgress')
-            .replace('{received}', received)
-            .replace('{total}', totalExpected);
-        }
-      } catch {}
-    });
-
-    source.addEventListener('done', () => {
-      source.close();
-      activeSource = null;
-      renderResults();
-      currentReceived = totalExpected;
-      updateStats(totalExpected, totalExpected);
-      setState('results');
-      retryUnknowns();
-    });
-
-    source.addEventListener('error', () => {
-      source.close();
-      activeSource = null;
-      if (allResults.length > 0) {
-        setState('results');
-      } else {
-        showError(T('errorSearchFailed'));
-      }
-    });
-  }
-
-  function setState(state) {
-    app.classList.toggle('idle', state === 'idle');
-    const streaming = state === 'streaming';
-    resultsSection.hidden = !(state === 'results' || streaming);
-    if (loadingSection) loadingSection.hidden = true;
-    errorSection.hidden = state !== 'error';
-    searchBtn.disabled = streaming;
-    btnText.textContent = streaming ? T('searchBtnLoading') : T('searchBtn');
-    if (btnSpinner) btnSpinner.hidden = true;
-    updateSnapshotButton();
-    if (!streaming && state !== 'results') {
-      progressFill.style.transform = 'scaleX(0)';
-      progressCount.textContent = '';
-      progressText.textContent = '';
+    const ordered = suffix ? [suffix, ...tlds.filter(tld => tld !== suffix)] : tlds;
+    if (currentSearch) {
+      if (currentSearch.source && currentSearch.keyword === searchKeyword &&
+          currentSearch.suffix === suffix && currentSearch.tlds.join() === ordered.join()) return;
+      currentSearch.source?.close();
+      clearTimeout(currentSearch.retryTimer);
+      clearTimeout(currentSearch.retryRequest?.timeout);
+      currentSearch.retryRequest?.controller.abort();
+      if (activeRow) closePanel(false);
     }
+
+    currentSearch = {
+      ...search, tlds: ordered,
+      pinnedDomain: suffix ? searchKeyword.toLowerCase() + '.' + suffix : '',
+      rows: new Map(), results: new Map(), complete: false
+    };
+    ledgerTitle.textContent = searchKeyword;
+    app.classList.remove('idle');
+    resultsSection.hidden = false;
+    requestMissing(currentSearch);
   }
 
-  function showError(msg) {
-    clearFormError();
-    errorMsg.textContent = msg;
-    setState('error');
+  function requestMissing(search) {
+    if (!search || search.source || search.complete) return;
+    // A disconnect after the last row but before "done" needs a fresh batch.
+    if (search.results.size === search.tlds.length) {
+      if (activeRow) closePanel(false);
+      search.results.clear();
+    }
+    if (!search.results.size) {
+      search.rows.clear();
+      resultsList.replaceChildren();
+    }
+    const missing = [];
+    const pending = [];
+    for (const tld of search.tlds) {
+      const domain = search.keyword.toLowerCase() + '.' + tld;
+      if (search.results.has(domain)) continue;
+      missing.push(tld);
+      pending.push(domain);
+      if (!search.rows.has(domain)) {
+        const row = document.createElement('div');
+        search.rows.set(domain, row);
+        resultsList.appendChild(row);
+      }
+    }
+
+    const params = new URLSearchParams({
+      keyword: search.keyword, tlds: missing.join(','), stream: 'true', mode: 'summary'
+    });
+    if (missing.includes(search.suffix)) params.set('priority', search.suffix);
+    const source = new EventSource('/api/search?' + params);
+    search.source = source;
+    errorSection.hidden = true;
+    updateStats();
+
+    const isCurrent = () => search === currentSearch && search.source === source;
+    // Render the default list at once. Yield between chunks of long custom
+    // lists, allowing a fast response to fill its own slot before a placeholder.
+    function renderPending(start) {
+      if (!isCurrent()) return;
+      const end = Math.min(start + 32, pending.length);
+      for (let i = start; i < end; i++) {
+        const domain = pending[i];
+        if (!search.results.has(domain)) buildRow({domain, status: 'pending'}, search.rows.get(domain));
+      }
+      if (end < pending.length) requestAnimationFrame(() => renderPending(end));
+    }
+    renderPending(0);
+    source.addEventListener('message', e => {
+      if (!isCurrent()) return;
+      let result;
+      try { result = JSON.parse(e.data); } catch { return; }
+      if (!isResult(result) || !search.rows.has(result.domain) || search.results.has(result.domain)) return;
+      buildRow(result, search.rows.get(result.domain));
+      search.results.set(result.domain, result);
+      updateStats();
+    });
+
+    function finish(done) {
+      if (!isCurrent()) return;
+      source.close();
+      search.source = null;
+      search.complete = done && search.results.size === search.rows.size;
+      if (search.complete) {
+        sortRows();
+        retryUnknowns(search);
+      } else {
+        for (const [domain, row] of search.rows) {
+          if (!search.results.has(domain)) buildRow({ domain, status: 'interrupted' }, row);
+        }
+        errorSection.hidden = false;
+        errorMsg.textContent = T(search.results.size ? 'errorInterrupted' : 'errorSearchFailed');
+      }
+      updateStats();
+    }
+    source.addEventListener('done', () => finish(true));
+    source.addEventListener('error', () => finish(false));
   }
 
-  function updateStats(received, totalExpected) {
-    const expected = totalExpected || currentExpected || allResults.length || DEFAULT_TLDS.length;
-    const done = typeof received === 'number' ? received : (currentReceived || allResults.length);
+  function isResult(result) {
+    return result && ['available', 'registered', 'reserved', 'unknown'].includes(result.status);
+  }
+
+  function updateStats() {
+    const { results, rows, complete, source } = currentSearch;
     const c = { available: 0, registered: 0, reserved: 0, unknown: 0 };
-    allResults.forEach(r => { if (c[r.status] !== undefined) c[r.status]++; });
-    const registered = c.registered || allResults.filter(r => r.status === 'registered').length;
-    const complete = done >= expected;
-    const template = complete ? T('ledgerStatsComplete') : T('ledgerStatsStreaming');
-    statsLine.textContent = template
-      .replace('{total}', expected)
-      .replace('{received}', done)
+    results.forEach(r => c[r.status]++);
+    statsLine.textContent = T(complete ? 'ledgerStatsComplete' : 'ledgerStatsStreaming')
+      .replace('{total}', rows.size)
+      .replace('{received}', results.size)
       .replace('{available}', c.available)
-      .replace('{registered}', registered)
+      .replace('{registered}', c.registered)
       .replace('{unknown}', c.unknown);
-    progressText.textContent = complete ? T('progressComplete') : T('progressStreaming');
-    progressCount.textContent = done + '/' + expected;
-    const ratio = expected ? Math.max(0.04, Math.min(1, done / expected)) : 0;
-    progressFill.style.transform = 'scaleX(' + ratio + ')';
+    progressText.textContent = T(complete ? 'progressComplete' : source ? 'progressStreaming' : 'progressInterrupted');
+    progressCount.textContent = results.size + '/' + rows.size;
+    progressFill.style.transform = 'scaleX(' + (results.size / rows.size) + ')';
     updateSnapshotButton();
   }
 
   function updateSnapshotButton() {
-    if (!snapshotButton) return;
-    const complete = currentReceived >= currentExpected;
-    snapshotButton.disabled = allResults.length === 0 || Boolean(activeSource) || !complete;
+    if (snapshotButton) snapshotButton.disabled = !currentSearch?.complete;
   }
 
   function isRecentDate(s) {
@@ -553,21 +555,21 @@
     row.setAttribute('role', 'button');
     row.setAttribute('tabindex', '0');
     row.setAttribute('aria-label', T('openDetailsLabel').replace('{domain}', domain));
-    row.addEventListener('click', () => openPanel(domain, row));
-    row.addEventListener('keydown', e => {
+    row.onclick = () => openPanel(domain, row);
+    row.onkeydown = e => {
       if (e.key === 'Enter' || e.key === ' ') {
         e.preventDefault();
         openPanel(domain, row);
       }
-    });
+    };
   }
 
-  function buildRow(r) {
-    const row = document.createElement('div');
+  function buildRow(r, row = document.createElement('div')) {
     const recent = r.status === 'registered' && isRecentDate(r.registered);
     const tone = recent ? 'recent' : r.status;
     row.className = 'domain-row ' + tone;
     row.dataset.domain = r.domain;
+    if (row === activeRow) row.classList.add('active');
 
     const domain = document.createElement('div');
     domain.className = 'domain-name';
@@ -586,7 +588,16 @@
         copyDomain(r.domain, copyBtn);
       });
       domain.appendChild(copyBtn);
-    } else {
+      if (row.dataset.openable) {
+        // An unknown row may become available after its one follow-up.
+        row.onclick = row.onkeydown = null;
+        delete row.dataset.openable;
+        row.removeAttribute('role');
+        row.removeAttribute('tabindex');
+        row.removeAttribute('aria-label');
+        if (activeRow === row) panelRestoreTarget = copyBtn;
+      }
+    } else if (r.status !== 'pending' && r.status !== 'interrupted') {
       makeRowOpenable(row, r.domain);
     }
 
@@ -598,8 +609,7 @@
       resultCell.appendChild(buildResultValue(r, recent));
     }
 
-    row.appendChild(domain);
-    row.appendChild(resultCell);
+    row.replaceChildren(domain, resultCell);
     return row;
   }
 
@@ -651,7 +661,10 @@
   function buildResultValue(r, recent) {
     const value = document.createElement('span');
     value.className = 'result-value ';
-    if (r.status === 'available') {
+    if (r.status === 'pending' || r.status === 'interrupted') {
+      value.className += r.status;
+      value.textContent = T(r.status === 'pending' ? 'searchBtnLoading' : 'progressInterrupted');
+    } else if (r.status === 'available') {
       value.className += 'available';
       value.textContent = T('tagAvailable');
     } else if (r.status === 'reserved') {
@@ -670,15 +683,15 @@
     return value;
   }
 
-  function renderResults() {
-    resultsList.innerHTML = '';
-    sortedResults().forEach(function(r) { resultsList.appendChild(buildRow(r)); });
-    updateSnapshotButton();
+  function sortRows() {
+    const focused = document.activeElement;
+    sortedResults().forEach(r => resultsList.appendChild(currentSearch.rows.get(r.domain)));
+    if (resultsList.contains(focused)) focused.focus({ preventScroll: true });
   }
 
   function sortedResults() {
     var pinned = [], available = [], recent = [], registered = [], reserved = [], unknown = [];
-    allResults.forEach(function(r) {
+    currentSearch.results.forEach(function(r) {
       if (r.domain === currentSearch.pinnedDomain) pinned.push(r);
       else if (r.status === 'available') available.push(r);
       else if (r.status === 'registered' && isRecentDate(r.registered)) recent.push(r);
@@ -689,29 +702,55 @@
     return pinned.concat(available, recent, registered, reserved, unknown);
   }
 
-  function retryUnknowns() {
-    var unknowns = allResults.filter(function(r) { return r.status === 'unknown'; });
-    if (!unknowns.length) return;
-    unknowns.forEach(function(r) {
-      fetch('/api/whois/' + encodeURIComponent(r.domain))
-        .then(function(res) { if (!res.ok) throw new Error(); return res.json(); })
-        .then(function(data) {
-          if (data.status === 'unknown') return;
-          var idx = allResults.indexOf(r);
-          if (idx === -1) return;
-          allResults[idx] = data;
-          renderResults();
+  function requestDetails(domain) {
+    const search = currentSearch;
+    const controller = new AbortController();
+    const result = fetch('/api/whois/' + encodeURIComponent(domain), { signal: controller.signal })
+      .then(res => { if (!res.ok) throw new Error(); return res.json(); })
+      .then(data => {
+        if (!isResult(data) || data.domain !== domain) throw new Error();
+        const previous = search.results.get(domain);
+        if (search === currentSearch && !controller.signal.aborted && previous && data.status !== 'unknown' &&
+            (previous.status !== data.status || (data.registered && data.registered !== previous.registered))) {
+          // A live answer supersedes a cached status. Keep raw details out of the list.
+          const {status, registered, registration_options} = data;
+          const row = search.rows.get(domain);
+          const summary = {domain, status, registered, registration_options};
+          buildRow(summary, row);
+          if (row === activeRow && status !== 'available') panelRestoreTarget = row;
+          search.results.set(domain, summary);
+          if (search.complete) sortRows();
           updateStats();
-        })
-        .catch(function() {});
-    });
+        }
+        return data;
+      });
+    return { domain, controller, result };
   }
 
-  function appendRow(r) {
-    const row = buildRow(r);
-    if (r.domain === currentSearch.pinnedDomain) resultsList.prepend(row);
-    else resultsList.appendChild(row);
-    updateSnapshotButton();
+  function retryUnknowns(search) {
+    // Leave capacity for a new search or a user opening details.
+    const queue = sortedResults().filter(r => r.status === 'unknown' && !r.no_retry).slice(0, 3);
+    function schedule() {
+      if (search !== currentSearch || !queue.length) return;
+      search.retryTimer = setTimeout(async () => {
+        if (search !== currentSearch) return;
+        const { domain } = queue.shift();
+        if (panelRequest?.domain === domain || search.results.get(domain).status !== 'unknown') return schedule();
+        const request = requestDetails(domain);
+        search.retryRequest = request;
+        request.timeout = setTimeout(() => request.controller.abort(), 5000);
+        try {
+          await request.result;
+        } catch {
+          // Keep the unknown row openable for a manual check.
+        } finally {
+          clearTimeout(request.timeout);
+          search.retryRequest = null;
+          schedule();
+        }
+      }, 600);
+    }
+    schedule();
   }
 
   function copyDomain(domain, btn) {
@@ -741,16 +780,17 @@
   }
 
   async function createResultSnapshot() {
-    if (!snapshotButton || !allResults.length) return;
+    if (!snapshotButton || !currentSearch?.complete) return;
+    const search = currentSearch;
     snapshotButton.disabled = true;
     snapshotButton.textContent = T('snapshotWorking');
     try {
       const canvas = renderSnapshotCanvas();
       const blob = await canvasToBlob(canvas);
       if (!blob) throw new Error('snapshot failed');
-      openSnapshotDialog(blob);
+      if (search === currentSearch) openSnapshotDialog(blob);
     } catch (_) {
-      showSnapshotStatus(T('snapshotFailed'), true);
+      if (search === currentSearch) showSnapshotStatus(T('snapshotFailed'), true);
     }
     snapshotButton.textContent = T('snapshotBtn');
     updateSnapshotButton();
@@ -1238,7 +1278,7 @@
   }
 
   function openPanel(domain, row, restoreTarget) {
-    const seq = ++panelRequestSeq;
+    panelRequest?.controller.abort();
     if (activeRow) {
       activeRow.classList.remove('active');
       activeRow.removeAttribute('aria-current');
@@ -1249,7 +1289,7 @@
     row.setAttribute('aria-current', 'true');
 
     panelTitle.textContent = domain;
-    if (panelSubtitle) panelSubtitle.textContent = T('panelCachedPreview');
+    if (panelSubtitle) panelSubtitle.textContent = T('panelSummary');
     panelBody.innerHTML = '<p class="panel-status-hint" style="opacity:0.5">' + esc(T('panelLoading')) + '</p>';
     panel.hidden = false;
     panel.classList.add('open');
@@ -1259,40 +1299,34 @@
     requestAnimationFrame(() => panelOverlay.classList.add('open'));
     panelClose.focus({ preventScroll: true });
 
-    const localPreview = allResults.find(r => r.domain === domain);
-    if (localPreview) renderPanelPreview(localPreview);
-
-    fetch('/api/whois/' + encodeURIComponent(domain) + '?preview=true')
-      .then(res => {
-        if (res.status === 204) return null;
-        if (!res.ok) throw new Error();
-        return res.json();
-      })
+    // The row has the summary already. A second preview request could overwrite live details.
+    renderPanelPreview(currentSearch.results.get(domain));
+    const retry = currentSearch.retryRequest;
+    const request = retry?.domain === domain && !retry.controller.signal.aborted ? retry : requestDetails(domain);
+    clearTimeout(request.timeout);
+    panelRequest = request;
+    request.result
       .then(data => {
-        if (seq !== panelRequestSeq || !data) return;
-        renderPanelPreview(data);
-      })
-      .catch(() => {});
-
-    fetch('/api/whois/' + encodeURIComponent(domain))
-      .then(res => { if (!res.ok) throw new Error(); return res.json(); })
-      .then(data => {
-        if (seq !== panelRequestSeq) return;
+        if (panelRequest !== request) return;
         if (panelSubtitle) panelSubtitle.textContent = T('panelLiveDetails');
         renderPanel(data);
       })
       .catch(() => {
-        if (seq !== panelRequestSeq) return;
-        panelBody.innerHTML = '<p class="panel-status-hint" style="color:var(--c-red)">' + esc(T('panelLoadFail')) + '</p>';
+        if (panelRequest !== request) return;
+        if (panelSubtitle) panelSubtitle.textContent = '';
+        panelBody.innerHTML = '<p class="panel-status-hint" style="color:var(--red)">' + esc(T('panelLoadFail')) + '</p>';
       });
   }
 
   function closePanel(restoreFocus) {
+    panelRequest?.controller.abort();
+    panelRequest = null;
     panel.classList.remove('open');
     panel.setAttribute('aria-hidden', 'true');
     panel.inert = true;
     panelOverlay.classList.remove('open');
     setTimeout(() => {
+      if (panel.classList.contains('open')) return;
       panel.hidden = true;
       panelOverlay.hidden = true;
     }, 140);
@@ -1307,7 +1341,6 @@
         restoreTarget.focus({ preventScroll: true });
       }
     }
-    panelRequestSeq++;
   }
 
   function renderPanelPreview(data) {

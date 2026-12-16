@@ -33,7 +33,13 @@ func main() {
 		log.Printf("Redis not available at %s, running without cache", AppConfig.RedisAddr)
 	} else {
 		conn.Close()
-		rdb = redis.NewClient(&redis.Options{Addr: AppConfig.RedisAddr})
+		rdb = redis.NewClient(&redis.Options{
+			Addr:                  AppConfig.RedisAddr,
+			ContextTimeoutEnabled: true,
+			DialTimeout:           cacheTimeout,
+			DialerRetries:         1,
+			MaxRetries:            -1,
+		})
 		log.Printf("Redis connected at %s", AppConfig.RedisAddr)
 	}
 

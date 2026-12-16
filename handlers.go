@@ -87,149 +87,183 @@ func stripSpaces(s string) string {
 }
 
 func handleSearch(rdb *redis.Client) http.HandlerFunc {
+	return defaultResolver.handleSearch(rdb)
+}
+
+func (resolver *domainResolver) handleSearch(rdb *redis.Client) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodGet {
 			writeError(w, http.StatusMethodNotAllowed, "method not allowed")
 			return
 		}
 
-		keyword := normalizeDomain(stripSpaces(r.URL.Query().Get("keyword")))
+		q := r.URL.Query()
+		keyword := normalizeDomain(stripSpaces(q.Get("keyword")))
 		if keyword == "" {
 			writeError(w, http.StatusBadRequest, "keyword is required")
 			return
 		}
 
-		hasTLD := strings.Contains(keyword, ".")
-		if hasTLD && !isValidDomainName(keyword) {
-			writeError(w, http.StatusBadRequest, "invalid domain: use valid labels separated by dots, max 253 chars")
-			return
-		}
-		if !hasTLD && !isValidDomainLabel(keyword) {
-			writeError(w, http.StatusBadRequest, "invalid keyword: only letters, digits and hyphens allowed, max 63 chars")
-			return
-		}
-
-		var tlds []string
-		if !hasTLD {
-			var err error
-			tlds, err = searchTLDs(keyword, r.URL.Query().Get("tlds"))
+		domains := []string{keyword}
+		var priority string
+		if strings.Contains(keyword, ".") {
+			if !isValidDomainName(keyword) {
+				writeError(w, http.StatusBadRequest, "invalid domain: use valid labels separated by dots, max 253 chars")
+				return
+			}
+		} else {
+			if !isValidDomainLabel(keyword) {
+				writeError(w, http.StatusBadRequest, "invalid keyword: only letters, digits and hyphens allowed, max 63 chars")
+				return
+			}
+			tlds, err := searchTLDs(keyword, q.Get("tlds"))
 			if err != nil {
 				writeError(w, http.StatusBadRequest, err.Error())
 				return
 			}
+			domains = make([]string, len(tlds))
+			for i, tld := range tlds {
+				domains[i] = keyword + "." + tld
+			}
+			priority = keyword + "." + strings.TrimPrefix(normalizeDomain(q.Get("priority")), ".")
 		}
 
-		stream := r.URL.Query().Get("stream") == "true"
-
+		summary := q.Get("mode") == "summary"
+		stream := q.Get("stream") == "true"
+		var results []DomainResult
+		var flusher http.Flusher
 		if stream {
-			handleSearchSSE(w, r, rdb, keyword, hasTLD, tlds)
+			var ok bool
+			flusher, ok = w.(http.Flusher)
+			if !ok {
+				writeError(w, http.StatusInternalServerError, "streaming not supported")
+				return
+			}
+			w.Header().Set("Content-Type", "text/event-stream")
+			w.Header().Set("Cache-Control", "no-cache")
+			w.Header().Set("X-Accel-Buffering", "no")
+			w.Header().Set("Access-Control-Allow-Origin", "*")
+		} else {
+			results = make([]DomainResult, len(domains))
+		}
+
+		emit := func(index int, result DomainResult) error {
+			if summary {
+				result = result.summary()
+			} else {
+				result.RawWhois = ""
+			}
+			if !stream {
+				results[index] = result
+				return nil
+			}
+			data, err := json.Marshal(addRegistrationOptions(result))
+			if err != nil {
+				return err
+			}
+			if _, err := fmt.Fprintf(w, "data: %s\n\n", data); err != nil {
+				return err
+			}
+			flusher.Flush()
+			return nil
+		}
+
+		if !resolver.search(r.Context(), rdb, domains, priority, summary, emit) {
+			return
+		}
+		if stream {
+			fmt.Fprint(w, "event: done\ndata: {}\n\n")
+			flusher.Flush()
 			return
 		}
 
-		var results []DomainResult
-		if hasTLD {
-			result := checkWithCache(r.Context(), rdb, keyword)
-			results = []DomainResult{result}
-		} else {
-			var uncached []string
-			cachedMap := make(map[string]DomainResult)
-			for _, tld := range tlds {
-				domain := keyword + "." + tld
-				if cached, ok := getCache(r.Context(), rdb, domain); ok {
-					cachedMap[domain] = cached
-				} else {
-					uncached = append(uncached, tld)
-				}
-			}
-			if len(uncached) > 0 {
-				fresh := SearchDomains(keyword, uncached)
-				for _, res := range fresh {
-					cachedMap[res.Domain] = res
-					setCache(r.Context(), rdb, res.Domain, res)
-				}
-			}
-			results = make([]DomainResult, 0, len(tlds))
-			for _, tld := range tlds {
-				domain := keyword + "." + tld
-				if res, ok := cachedMap[domain]; ok {
-					results = append(results, res)
-				}
-			}
-		}
-
-		showAvailable := r.URL.Query().Get("available") == "true"
-		showRegistered := r.URL.Query().Get("registered") == "true"
-		if showAvailable {
+		if q.Get("available") == "true" {
 			results = filterByStatus(results, "available")
-		} else if showRegistered {
+		} else if q.Get("registered") == "true" {
 			results = filterByStatus(results, "registered")
-		}
-
-		for i := range results {
-			results[i].RawWhois = ""
 		}
 		addRegistrationOptionsToResults(results)
 		writeJSON(w, http.StatusOK, results)
 	}
 }
 
-func handleSearchSSE(w http.ResponseWriter, r *http.Request, rdb *redis.Client, keyword string, hasTLD bool, tlds []string) {
-	flusher, ok := w.(http.Flusher)
-	if !ok {
-		writeError(w, http.StatusInternalServerError, "streaming not supported")
-		return
+// Bound work per request, including large custom lists. One default set plus
+// an explicit suffix can be in flight without waiting for another result.
+const maxBatchLookups = 16
+
+func (resolver *domainResolver) search(ctx context.Context, rdb *redis.Client, domains []string, priority string, summary bool, emit func(int, DomainResult) error) bool {
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+
+	// Read the whole set in one round trip. Priority only reorders a member
+	// of this batch, never introduces a new domain or changes JSON order.
+	cached := readCache(ctx, rdb, domains)
+	misses := make([]int, 0, len(domains))
+	for i, domain := range domains {
+		if hit, ok := cached[domain]; ok {
+			if ctx.Err() != nil || emit(i, hit) != nil {
+				return false
+			}
+			continue
+		}
+		misses = append(misses, i)
+		if domain == priority {
+			copy(misses[1:], misses[:len(misses)-1])
+			misses[0] = i
+		}
 	}
 
-	w.Header().Set("Content-Type", "text/event-stream")
-	w.Header().Set("Cache-Control", "no-cache")
-	w.Header().Set("Connection", "keep-alive")
-	w.Header().Set("Access-Control-Allow-Origin", "*")
-
-	sendEvent := func(result DomainResult) {
-		result.RawWhois = ""
-		result = addRegistrationOptions(result)
-		data, _ := json.Marshal(result)
-		fmt.Fprintf(w, "data: %s\n\n", data)
-		flusher.Flush()
+	type answer struct {
+		index  int
+		result DomainResult
 	}
-
-	if hasTLD {
-		result := checkWithCache(r.Context(), rdb, keyword)
-		sendEvent(result)
-	} else {
-		ch := make(chan DomainResult, len(tlds))
-		var wg sync.WaitGroup
-
-		for _, tld := range tlds {
-			wg.Add(1)
-			go func(t string) {
-				defer wg.Done()
-				domain := keyword + "." + t
-				if cached, ok := getCache(r.Context(), rdb, domain); ok {
-					ch <- cached
-					return
+	answers := make(chan answer, maxBatchLookups)
+	var writes sync.WaitGroup
+	defer writes.Wait()
+	active := 0
+	for len(misses) > 0 || active > 0 {
+		for active < maxBatchLookups && len(misses) > 0 && ctx.Err() == nil {
+			i := misses[0]
+			misses = misses[1:]
+			active++
+			call := resolver.start(lookupKey{domains[i], summary})
+			go func() {
+				if result, ok := resolver.wait(ctx, call); ok {
+					answers <- answer{i, result}
 				}
-				result := CheckDomain(domain)
-				setCache(r.Context(), rdb, domain, result)
-				ch <- result
-			}(tld)
+			}()
 		}
-
-		go func() {
-			wg.Wait()
-			close(ch)
-		}()
-
-		for result := range ch {
-			sendEvent(result)
+		select {
+		case <-ctx.Done():
+			return false
+		case a := <-answers:
+			active--
+			if ctx.Err() != nil || emit(a.index, a.result) != nil {
+				cancel()
+				return false
+			}
+			// A slow cache must not delay a ready event. Skip cache writes
+			// under pressure instead of building an unbounded queue.
+			if cached != nil {
+				select {
+				case cacheWriters <- struct{}{}:
+					writes.Go(func() {
+						defer func() { <-cacheWriters }()
+						setCache(ctx, rdb, a.result, summary)
+					})
+				default:
+				}
+			}
 		}
 	}
-
-	fmt.Fprintf(w, "event: done\ndata: {}\n\n")
-	flusher.Flush()
+	return ctx.Err() == nil
 }
 
 func handleWhois(rdb *redis.Client) http.HandlerFunc {
+	return defaultResolver.handleWhois(rdb)
+}
+
+func (resolver *domainResolver) handleWhois(rdb *redis.Client) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodGet {
 			writeError(w, http.StatusMethodNotAllowed, "method not allowed")
@@ -237,55 +271,78 @@ func handleWhois(rdb *redis.Client) http.HandlerFunc {
 		}
 
 		domain := normalizeDomain(strings.TrimPrefix(r.URL.Path, "/api/whois/"))
-
 		if !isValidDomainName(domain) {
 			writeError(w, http.StatusBadRequest, "invalid domain")
 			return
 		}
 
 		if r.URL.Query().Get("preview") == "true" {
-			if cached, ok := getCache(r.Context(), rdb, domain); ok {
-				cached = addRegistrationOptions(cached)
-				writeJSON(w, http.StatusOK, cached)
+			if cached, ok := readCache(r.Context(), rdb, []string{domain})[domain]; ok {
+				writeJSON(w, http.StatusOK, addRegistrationOptions(cached))
 				return
 			}
 			w.WriteHeader(http.StatusNoContent)
 			return
 		}
 
-		result := CheckDomain(domain)
-		setCache(r.Context(), rdb, domain, result)
-		result = addRegistrationOptions(result)
-		writeJSON(w, http.StatusOK, result)
+		if r.Context().Err() != nil {
+			return
+		}
+		call := resolver.start(lookupKey{domain: domain})
+		if result, ok := resolver.wait(r.Context(), call); ok {
+			if rdb != nil && result.Status == "available" && AppConfig.AvailableCacheTTL <= 0 {
+				// Live details can contradict a cached registration. Expire
+				// that entry without caching the available result.
+				ctx, cancel := context.WithTimeout(r.Context(), cacheTimeout)
+				defer cancel()
+				if err := rdb.Del(ctx, cacheKey(domain)).Err(); err != nil && ctx.Err() == nil {
+					log.Printf("redis cache invalidation failed: %v", err)
+				}
+			} else {
+				setCache(r.Context(), rdb, result, false)
+			}
+			writeJSON(w, http.StatusOK, addRegistrationOptions(result))
+		}
 	}
 }
 
-func checkWithCache(ctx context.Context, rdb *redis.Client, domain string) DomainResult {
-	domain = normalizeDomain(domain)
-	if cached, ok := getCache(ctx, rdb, domain); ok {
-		return cached
-	}
-	result := CheckDomain(domain)
-	setCache(ctx, rdb, domain, result)
-	return result
-}
+const cacheTimeout = 150 * time.Millisecond
 
-func getCache(ctx context.Context, rdb *redis.Client, domain string) (DomainResult, bool) {
-	if rdb == nil {
-		return DomainResult{}, false
+var cacheWriters = make(chan struct{}, maxBatchLookups)
+
+func readCache(ctx context.Context, rdb *redis.Client, domains []string) map[string]DomainResult {
+	if rdb == nil || len(domains) == 0 {
+		return nil
 	}
-	val, err := rdb.Get(ctx, cacheKey(domain)).Result()
+	keys := make([]string, len(domains))
+	for i, domain := range domains {
+		keys[i] = cacheKey(domain)
+	}
+	ctx, cancel := context.WithTimeout(ctx, cacheTimeout)
+	defer cancel()
+	values, err := rdb.MGet(ctx, keys...).Result()
 	if err != nil {
-		return DomainResult{}, false
+		return nil
 	}
-	var result DomainResult
-	if err := json.Unmarshal([]byte(val), &result); err != nil {
-		return DomainResult{}, false
+	cached := make(map[string]DomainResult)
+	now := time.Now()
+	for i, value := range values {
+		raw, ok := value.(string)
+		if !ok {
+			continue
+		}
+		var result DomainResult
+		if json.Unmarshal([]byte(raw), &result) != nil || result.Domain != domains[i] {
+			continue
+		}
+		if _, ok := cacheTTL(result, now); ok {
+			cached[result.Domain] = result
+		}
 	}
-	return result, true
+	return cached
 }
 
-func setCache(ctx context.Context, rdb *redis.Client, domain string, result DomainResult) {
+func setCache(ctx context.Context, rdb *redis.Client, result DomainResult, summary bool) {
 	if rdb == nil {
 		return
 	}
@@ -293,18 +350,20 @@ func setCache(ctx context.Context, rdb *redis.Client, domain string, result Doma
 	if !ok {
 		return
 	}
-	lite := DomainResult{
-		Domain:     result.Domain,
-		Status:     result.Status,
-		Registered: result.Registered,
-		Expires:    result.Expires,
-	}
-	data, err := json.Marshal(lite)
+	data, err := json.Marshal(result.summary())
 	if err != nil {
 		return
 	}
-	if err := rdb.Set(ctx, cacheKey(domain), data, ttl).Err(); err != nil {
-		log.Printf("redis SET error for %s: %v", domain, err)
+	ctx, cancel := context.WithTimeout(ctx, cacheTimeout)
+	defer cancel()
+	if summary {
+		// Do not overwrite a fresher full lookup that won the race.
+		err = rdb.SetNX(ctx, cacheKey(result.Domain), data, ttl).Err()
+	} else {
+		err = rdb.Set(ctx, cacheKey(result.Domain), data, ttl).Err()
+	}
+	if err != nil && ctx.Err() == nil {
+		log.Printf("redis cache write failed: %v", err)
 	}
 }
 

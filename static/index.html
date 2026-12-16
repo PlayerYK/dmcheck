@@ -28,7 +28,7 @@
     <link rel="icon" type="image/png" sizes="16x16" href="/favicon-16x16.png">
     <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png">
     <link rel="manifest" href="/site.webmanifest">
-    <link rel="stylesheet" href="/style.css?v=28">
+    <link rel="stylesheet" href="/style.css?v=29">
     <script type="application/ld+json">
     {
       "@context": "https://schema.org",
@@ -135,6 +135,11 @@
 
         <p class="seo-lead" data-i18n="seoLead">Search 1,000+ domain extensions, including .com, .ai, .io and multi-part suffixes such as .co.uk and .com.au. Enter one keyword to check multiple extensions at once. Free, no signup, with WHOIS and RDAP results shown as they arrive.</p>
 
+        <div id="errorSection" class="error-section" hidden>
+            <p class="error-msg" id="errorMsg" role="alert"></p>
+            <button type="button" id="retrySearch" data-i18n="retrySearch">Retry</button>
+        </div>
+
         <section id="resultsSection" class="workspace" hidden>
             <div class="ledger" aria-label="Domain results">
                 <div class="ledger-toolbar">
@@ -161,15 +166,6 @@
                 <div id="resultsList"></div>
             </div>
         </section>
-
-        <div id="loadingSection" hidden>
-            <p id="loadingText" hidden data-i18n="loadingText">Checking domains...</p>
-        </div>
-
-        <div id="errorSection" class="error-section" hidden>
-            <p class="error-msg" id="errorMsg" role="alert"></p>
-            <button type="button" id="errorDismiss" data-i18n="errorBack">Back</button>
-        </div>
 
         <footer class="help-footer" aria-label="Help">
             <a href="{{FAQ_URL}}" data-i18n="footerFaq">FAQ</a>
@@ -212,6 +208,6 @@
         </div>
     </section>
 
-    <script src="/app.js?v=31"></script>
+    <script src="/app.js?v=32"></script>
 </body>
 </html>

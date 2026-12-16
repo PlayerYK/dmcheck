@@ -7,8 +7,8 @@ Languages: English | [简体中文](README.zh-CN.md)
 ## Features
 
 - **Search and preview** — Enter a keyword or a name with a suffix, such as `my site.com`. The preview shows how the words join and which suffix you entered. You can edit and reorder the 15 default suffixes. Changes are saved in the browser.
-- **Streaming results** — Each result appears as it arrives, and a name entered with a suffix is pinned first. Once the search finishes, available names lead the remaining results. The list distinguishes registered, registry-reserved, and unknown names and shows registration dates when available.
-- **Details on demand** — Open a result to see its registrar, registration date, nameservers, status codes, and raw WHOIS where available. The drawer can show cached details while it loads a fresh lookup. Site screenshots and favicons load on demand.
+- **Streaming results** — Press Enter or click Check to see the candidates immediately. Statuses fill in as they arrive. A domain entered with a suffix is pinned and scheduled first. Submit a new search to replace an active one, or retry incomplete lookups after a disconnect. Once the search finishes, available names lead the remaining results. The list distinguishes registered, registry-reserved, and unknown names and shows registration dates when available.
+- **Details on demand** — Open a result to see its registrar, registration date, nameservers, status codes, and raw WHOIS where available. The list can show a confirmed status without waiting for a registrar referral. The drawer shows the current result while it loads a fresh lookup. Site screenshots and favicons load on demand.
 - **Registrar comparison** — The live site shows the lowest listed first-year price for available domains with quotes. Open the comparison drawer to see USD registration and renewal prices where listed, along with price sources and registration links.
 - **Shareable results** — Preview a compact PNG of the results, then copy, download, or share it where supported.
 - **Interface** — Graphite and Carbon themes, a separate FAQ, and five languages (English, 中文, 日本語, 한국어, Español).
@@ -37,6 +37,18 @@ The server starts on `http://localhost:3300` by default.
 go build -o dmcheck .
 ./dmcheck
 ```
+
+### Test search locally
+
+```bash
+go test -race ./...
+node --test scripts/*.test.cjs
+go test -run '^$' -bench '^BenchmarkSearch$' -benchtime=1x .
+```
+
+The benchmark compares full lookups, summaries, and summaries that prioritize `.net` on the current build. It uses the default suffix list, real scheduling, and simulated WHOIS and RDAP responses. It reports milliseconds to the first confirmed status, the `.net` result, and batch completion, plus the number of upstream calls. HTTP, Redis, and browser rendering are excluded.
+
+The web client sends `mode=summary` to `/api/search`. An optional `priority=net` moves a suffix already in the batch to the front of the queue. JSON keeps the requested order. SSE sends each result once and ends with a `done` event. Omit `mode` for the full lookup path.
 
 ## Configuration
 
@@ -102,7 +114,9 @@ For systemd deployments, keep overrides in one server-side file: `/opt/dmcheck/d
 
 ```
 ├── main.go              # Entry point, routing, middleware
-├── whois.go             # WHOIS/RDAP query logic
+├── lookup.go            # Scheduling, shared lookups, and cancellation
+├── whois.go             # WHOIS queries and parsing
+├── rdap.go              # RDAP bootstrap and queries
 ├── handlers.go          # HTTP handlers (search, whois API)
 ├── ratelimit.go         # IP-based rate limiter
 ├── config.go            # Configuration and environment loading
