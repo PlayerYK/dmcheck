@@ -26,42 +26,20 @@ var staticFiles embed.FS
 func main() {
 	loadConfig()
 
-	var rdb *redis.Client
-	if AppConfig.RedisAddr == "" {
-		log.Printf("Redis disabled, running without cache")
-	} else if conn, err := net.DialTimeout("tcp", AppConfig.RedisAddr, 2*time.Second); err != nil {
-		log.Printf("Redis not available at %s, running without cache", AppConfig.RedisAddr)
-	} else {
-		conn.Close()
-		rdb = redis.NewClient(&redis.Options{
-			Addr:                  AppConfig.RedisAddr,
-			ContextTimeoutEnabled: true,
-			DialTimeout:           cacheTimeout,
-			DialerRetries:         1,
-			MaxRetries:            -1,
-		})
-		log.Printf("Redis connected at %s", AppConfig.RedisAddr)
+	rdb := cacheClient(AppConfig)
+	if rdb != nil {
+		defer rdb.Close()
 	}
 
+	store := configuredTokenStore(AppConfig.DeveloperAPI)
+	if store != nil {
+		defer store.Close()
+	}
 	limiter := NewRateLimiter(AppConfig.RateLimit, AppConfig.RateBurst)
-
-	mux := http.NewServeMux()
-	mux.HandleFunc("/api/search", handleSearch(rdb))
-	mux.HandleFunc("/api/whois/", handleWhois(rdb))
-
-	staticFS, err := fs.Sub(staticFiles, "static")
-	if err != nil {
-		log.Fatal(err)
-	}
-	buildLangPages(staticFS)
-	fileServer := http.FileServer(http.FS(staticFS))
-	mux.Handle("/", langMiddleware(fileServer))
-
-	handler := canonicalHostMiddleware(limiter.Middleware(corsMiddleware(mux)))
 
 	srv := &http.Server{
 		Addr:         ":" + AppConfig.Port,
-		Handler:      handler,
+		Handler:      newHandler(rdb, limiter, store),
 		ReadTimeout:  30 * time.Second,
 		WriteTimeout: 120 * time.Second,
 		IdleTimeout:  120 * time.Second,
@@ -86,6 +64,58 @@ func main() {
 		log.Printf("shutdown error: %v", err)
 	}
 	log.Println("server stopped")
+}
+
+func cacheClient(cfg runtimeConfig) *redis.Client {
+	if cfg.RedisAddr == "" {
+		return nil
+	}
+	// Preserve the cheap no-Redis path for default installations. When
+	// previews depend on Redis, keep the client even if Redis starts later.
+	// A failed MGET pauses external previews until a read succeeds again.
+	if len(cfg.InstantTLDs) == 0 {
+		conn, err := net.DialTimeout("tcp", cfg.RedisAddr, 2*time.Second)
+		if err != nil {
+			log.Printf("Redis not available at %s, running without cache", cfg.RedisAddr)
+			return nil
+		}
+		conn.Close()
+	}
+	return redis.NewClient(&redis.Options{
+		Addr:                  cfg.RedisAddr,
+		ContextTimeoutEnabled: true,
+		DialTimeout:           cacheTimeout,
+		DialerRetries:         1,
+		MaxRetries:            -1,
+	})
+}
+
+func newHandler(rdb *redis.Client, limiter *RateLimiter, store *tokenStore) http.Handler {
+	mux := http.NewServeMux()
+	// Keep capacity for details and submitted searches even during a burst
+	// of previews. The developer API has its own admission policy.
+	mux.Handle("/api/search", limitConcurrent(4, handleSearch(rdb)))
+	mux.Handle("/api/whois/", limitConcurrent(8, handleWhois(rdb)))
+	if mode := AppConfig.instantMode(); mode == "cache" || mode == "live" {
+		preview := defaultResolver.handlePreview(rdb, limiter, AppConfig.InstantTLDs, AppConfig.InstantLive)
+		mux.Handle("/api/preview", http.NewCrossOriginProtection().Handler(limitConcurrent(8, preview)))
+	}
+	contact := ""
+	if api := AppConfig.DeveloperAPI; api.enabled() && store != nil {
+		mux.Handle(developerAPIPath, http.NewCrossOriginProtection().Handler(defaultResolver.handleDeveloperAPI(api, store)))
+		mux.Handle("/admin/", adminRoutes(api.AdminKeySHA256, store))
+		contact = api.Contact
+	}
+
+	staticFS, err := fs.Sub(staticFiles, "static")
+	if err != nil {
+		log.Fatal(err)
+	}
+	buildLangPages(staticFS)
+	fileServer := http.FileServer(http.FS(staticFS))
+	mux.Handle("/", langMiddleware(playgroundMiddleware(fileServer, contact)))
+
+	return canonicalHostMiddleware(limiter.Middleware(corsMiddleware(mux)))
 }
 
 func canonicalHostMiddleware(next http.Handler) http.Handler {
@@ -174,6 +204,10 @@ func serveFAQPage(w http.ResponseWriter, lang string) {
 
 func corsMiddleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasPrefix(r.URL.Path, "/admin/") || r.URL.Path == "/api/preview" || strings.HasPrefix(r.URL.Path, "/api/v1/") {
+			next.ServeHTTP(w, r)
+			return
+		}
 		w.Header().Set("Access-Control-Allow-Origin", "*")
 		w.Header().Set("Access-Control-Allow-Methods", "GET, OPTIONS")
 		w.Header().Set("Access-Control-Allow-Headers", "Content-Type")

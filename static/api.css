@@ -1,0 +1,143 @@
+.shell {
+  width: min(980px, calc(100% - 32px));
+  font-size: 14px;
+  line-height: 1.5;
+  --accent: color-mix(in oklch, var(--blue) 72%, var(--ink));
+  --success: color-mix(in oklch, var(--green) 66%, var(--ink));
+  --warning: color-mix(in oklch, var(--amber) 56%, var(--ink));
+}
+html[data-theme="carbon"] { color-scheme: dark; }
+html[data-theme="carbon"] .moon, html:not([data-theme="carbon"]) .sun { display: none; }
+h2, p, pre, dl, dd { margin: 0; }
+code, pre, textarea { font-family: var(--mono); }
+p, dd { color: var(--muted); }
+button { cursor: pointer; }
+.api-link, #simulate {
+  display: inline-flex;
+  justify-content: center;
+  align-items: center;
+  gap: 6px;
+  min-height: 36px;
+  background: none;
+  border: 0;
+  padding: 0;
+  color: var(--accent);
+  font-size: 13px;
+  font-weight: 650;
+  text-decoration: none;
+}
+.top-actions .api-link { color: var(--muted); margin-right: 8px; }
+.api-link:hover { color: var(--ink); text-decoration: underline; }
+.api-title, .bar {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.simulation, #status {
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--accent);
+  background: var(--blue-soft);
+  border-radius: 4px;
+  padding: 3px 8px;
+}
+.api-title .contact { margin-left: auto; text-decoration: underline; text-underline-offset: 3px; }
+.api-intro { margin: 10px 0 20px; }
+.playground {
+  border-radius: var(--radius);
+  box-shadow: var(--shadow);
+  border: 1px solid var(--hairline);
+  background: var(--surface);
+  overflow: hidden;
+}
+.bar { justify-content: space-between; min-height: 36px; }
+.endpoint {
+  padding: 8px 20px;
+  border-bottom: 1px solid var(--hairline);
+}
+.endpoint code { font-weight: 600; }
+.endpoint b { color: var(--accent); margin-right: 4px; }
+.panes {
+  display: grid;
+  grid-template-columns: minmax(0, 42%) minmax(0, 1fr);
+}
+.request, .response, .command { padding: 12px 20px 20px; }
+.request { display: flex; flex-direction: column; }
+.playground h2, label, dt { font-size: 14px; font-weight: 700; }
+.playground p { font-size: 13px; margin-top: 8px; overflow-wrap: anywhere; }
+#domainHelp { margin-bottom: 16px; }
+textarea, select {
+  width: 100%;
+  border-radius: var(--radius);
+  border: 1px solid var(--hairline);
+  background: var(--surface);
+  color: var(--ink);
+  padding: 9px 12px;
+  margin-top: 6px;
+}
+textarea { resize: vertical; min-height: 96px; line-height: 1.55; }
+#simulate {
+  width: 100%;
+  min-height: 44px;
+  margin-top: 18px;
+  font-size: 15px;
+  color: var(--primary-text);
+  background: var(--primary);
+  border-radius: var(--radius);
+}
+#simulate:hover { background: var(--primary-hover); }
+.response {
+  background: color-mix(in oklch, var(--surface-2) 65%, var(--surface));
+  border-left: 1px solid var(--hairline);
+}
+#status { color: var(--success); background: var(--green-soft); }
+#status[data-error] { color: var(--warning); background: var(--amber-soft); }
+#status:empty { display: none; }
+#responseHeader { color: var(--warning); font-size: 13px; }
+pre {
+  font-size: 13px;
+  line-height: 1.55;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  overflow: auto;
+  margin-top: 6px;
+}
+pre:focus-visible { outline: 2px solid var(--primary); outline-offset: 3px; }
+#response { max-height: 350px; }
+.json-key { color: var(--accent); }
+.json-value { color: var(--success); }
+.command { border-top: 1px solid var(--hairline); }
+#command {
+  max-height: 190px;
+  padding: 12px 14px;
+  border-radius: var(--radius);
+  background: var(--surface-2);
+}
+.reference { margin-top: 30px; }
+.reference h2 { font-size: 20px; }
+dl { display: grid; grid-template-columns: 116px 1fr; }
+dt, dd { padding: 14px 0; border-bottom: 1px solid var(--hairline); }
+dt:last-of-type, dd:last-of-type { border-bottom: 0; }
+.reference code { color: var(--ink); font-size: 0.94em; }
+
+@media (max-width: 760px) {
+  .shell { width: calc(100% - 24px); }
+  .panes, dl { display: block; }
+  .request, .response, .command { padding: 10px 14px 16px; }
+  .api-link, .bar { min-height: 44px; }
+  .bar { gap: 4px 12px; }
+  .endpoint { padding: 3px 14px; }
+  .response { border-left: 0; border-top: 1px solid var(--hairline); }
+  textarea, select { font-size: 16px; }
+  textarea { height: 96px; }
+  pre { font-size: 12px; }
+  dt { padding-bottom: 4px; border: 0; }
+  dd { padding-top: 0; }
+  .brand-name { font-size: 19px; }
+}
+@media (max-width: 380px) {
+  .top-actions .api-link { margin: 0; }
+  .endpoint code { font-size: 12px; }
+  .endpoint .api-link { font-size: 12px; }
+}

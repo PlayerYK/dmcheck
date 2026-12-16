@@ -1,0 +1,96 @@
+# 自部署 API 站长指南
+
+[简体中文 README](../README.zh-CN.md) · [English](api.md) · [配置示例](../deploy/dmcheck.env.example) · [OpenAPI](../static/openapi.json)
+
+只想看看请求和结果格式？启动 dmcheck 后打开 [API 示例页](http://localhost:3300/api.html)。模拟在浏览器内完成，无需开启 API，也无需输入 Token。
+
+| 入口 | 默认关闭 | 开放后 |
+| --- | --- | --- |
+| `/api.html` | 可离线模拟 | 仍是模拟。配置有效的 `API_CONTACT` 后显示联系链接 |
+| `/admin/tokens` | 404 | 站长用管理员密钥进入，生成、查看记录或撤销 Token |
+| `POST /api/v1/check` | 404 | 调用方每次发送本站签发的 Bearer Token |
+
+网页查询和即时预览使用各自的配置。开启批量 API 不会改变访客的使用方式，也不会启用注册、支付或自助领用。
+
+## 1. 首次开启
+
+先确认数据来源允许对外提供哪些后缀的批量查询。`API_TLDS` 按完整后缀匹配。例如，允许 `uk` 不会自动允许 `co.uk`。下文的 `com,net` 仅作示例。
+
+用密码管理器生成并保存独立的管理员密钥，例如 64 个随机十六进制字符。在交互式终端运行以下命令，等提示出现后粘贴密钥。输入不回显，命令只输出一行摘要配置。Python 3 仅用于这一步。
+
+```bash
+python3 -c 'import getpass, hashlib
+key = getpass.getpass("Admin key > ")
+if key:
+    print("API_ADMIN_KEY_SHA256=" + hashlib.sha256(key.encode()).hexdigest())'
+```
+
+**本机运行**　把输出的 `API_ADMIN_KEY_SHA256=…` 一行粘贴到同一个终端执行。然后在仓库根目录运行以下命令。程序直接读取进程环境变量，`go run .` 不会自动加载 `.env`。
+
+```bash
+export API_ADMIN_KEY_SHA256
+API_ENABLED=true API_TLDS=com,net go run .
+```
+
+**systemd 部署**　将同一行摘要配置和以下设置写入 `/opt/dmcheck/dmcheck.env`，然后运行 `sudo systemctl restart dmcheck`。替换示例邮箱，或将 `API_CONTACT` 留空。也可以填写 HTTPS 私信地址。联系链接对所有访客可见，链接里不要包含密钥。
+
+```env
+API_ENABLED=true
+API_TLDS=com,net
+API_CONTACT=mailto:owner@example.org
+API_DB_PATH=data/dmcheck-tokens.sqlite
+```
+
+远程管理使用 HTTPS。参考 [Nginx 配置](../deploy/dmcheck.nginx)，让同机代理通过回环地址访问服务，覆盖 `Host`、`X-Forwarded-Proto`、`X-Real-IP` 和 `X-Forwarded-For`。管理接口只信任来自回环地址的代理头。使用非标准端口时，`Host` 应保留浏览器地址里的端口。限制外部直接访问应用端口，避免在代理日志中记录认证头、Cookie 和请求或响应正文。
+
+## 2. 给调用方发放 Token
+
+1. 申请人私下说明用途，无需账号。站长确认后打开 [本机管理页](http://localhost:3300/admin/tokens?lang=zh) 或自己站点的 `/admin/tokens`，输入管理员密钥原文。摘要只用于服务端配置。
+2. 点击「生成 Token」，填写 1 至 80 个字符的备注，例如「工作室网站」。为不同项目分别签发，方便独立限流和撤销。
+3. **完整 Token 只显示一次。** 立即复制并私下交付，同时告知本站地址和允许的后缀。复制权限受限时可以手动选择文本。申请人只需拿到调用 Token。
+4. 根据备注和末 6 位核对记录。若生成时断网，先检查列表。已生成但未保存完整值时，撤销该条记录后重新签发。撤销立即阻止新调用，无法恢复。
+
+管理会话持续 30 分钟，退出或重启会使会话失效。更换管理员密钥时，更新摘要并重启。同一个数据库中的调用 Token 持续有效，直至站长撤销。
+
+## 3. 验证发放与撤销
+
+可用一枚专门的测试 Token 验证整个流程，无需访问注册局。先在 Bash 中单独执行 `IFS= read -rs DMCHECK_API_KEY`，粘贴测试 Token 并回车。再执行下方命令。远程测试请把地址改成签发站点的 HTTPS 地址。
+
+```bash
+DMCHECK_BASE_URL=http://localhost:3300
+printf 'Authorization: Bearer %s\n' "$DMCHECK_API_KEY" | \
+  curl -i "$DMCHECK_BASE_URL/api/v1/check" -H @- \
+    -H 'Content-Type: application/json' \
+    --data-raw '{"domains":["bad"]}'
+```
+
+这里故意使用缺少后缀的 `bad`。有效 Token 应返回 HTTP 200 和以下结果。刷新管理页可见「最近使用」时间。
+
+```json
+{"results":[{"index":0,"domain":"bad","status":"unknown","error":"invalid_domain"}]}
+```
+
+在管理页核对测试记录的备注和尾号，确认撤销后再运行同一命令，应返回 HTTP 401。最后执行 `unset DMCHECK_API_KEY`。真实查询示例见 [README](../README.zh-CN.md#自部署批量-api)。
+
+## 4. 判断限流与故障
+
+每个 Token 默认每分钟补充 30 次请求和 60 个域名，突发上限为 3 次请求和 20 个域名，最多同时处理 3 次请求。通过认证并取得请求额度后才校验请求体，因此格式错误也会占用请求额度。同批域名规范化后去重，只有已启动的外查才扣域名额度。
+
+单个进程最多同时处理 32 个 API HTTP 请求，其中最多 4 批可同时外查。网页手动查询在途时按 2 批上限接收新批次，已接收的批次继续执行。每批最多并发 2 项，每项限时 2.5 秒，整批限时 8 秒。上游明确要求限流时，暂停新的 API 外查 30 秒。限流状态在进程内维护，没有全站共享的常规分钟额度。
+
+| 现象 | 检查与处理 |
+| --- | --- |
+| 管理页和查询接口均为 404 | 检查启动日志、`API_ENABLED`、摘要格式、有效后缀、限额范围和数据库权限。启动时配置或存储不满足要求，服务只关闭这两类入口 |
+| 管理页登录返回 403 或 429 | 403 时检查 HTTPS、浏览器来源、代理主机和端口。每个 IP 最多可连续失败 5 次，之后每分钟恢复 1 次机会 |
+| 管理页没有历史记录 | 核对工作目录与 `API_DB_PATH`。新路径可能创建空库。先找回原库，再决定是否补发 |
+| 查询返回 401 | 核对签发站点、Bearer 请求头和撤销状态。管理员密钥不能调用查询接口 |
+| 查询返回 429 | 当前 Token 的速率、域名额度或并发已满。按 `Retry-After` 指定的秒数等待 |
+| 查询返回 503 | 并发已满、上游暂停或存储暂不可用。按 `Retry-After` 重试，持续失败时检查数据库及服务日志 |
+| HTTP 200 但有 `unknown` | 根据每项 `error` 排查。先修正无效域名和未开放的后缀，无法判定的结果不能当作可注册 |
+
+## 5. 保留记录与升级
+
+- **存储**　内嵌 SQLite 无需另装数据库服务。相对路径按工作目录解析，使用[随附服务文件](../deploy/dmcheck.service)时默认是 `/opt/dmcheck/data/dmcheck-tokens.sqlite`。使用服务用户可写的私有持久化目录，避开 `static/`、`adminui/` 和 `config/`。数据库须为普通文件，建议权限 `0600`。符号链接、组或其他用户有权限的文件会被拒绝。
+- **备份**　数据库保存 Token 和签发请求标识的摘要、编号、备注、尾号及时间记录。请保护备份。恢复旧备份可能使后来撤销的 Token 重新有效，恢复对外访问前请核对撤销记录。
+- **暂停**　设置 `API_ENABLED=false` 并重启，保留数据库。重新开启并使用同一文件即可恢复原有有效记录。
+- **旧版迁移**　移除 `API_ANONYMOUS` 和 `API_TOKEN_SHA256`。当前版本忽略这两项。配置独立管理员密钥，为原调用者重新发放 Token。若要回滚到支持旧配置的版本，还需先清空 `API_TLDS` 和两项旧设置，旧版本可能忽略 `API_ENABLED`。

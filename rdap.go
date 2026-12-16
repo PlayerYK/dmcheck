@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"io"
 	"net/http"
 	"strings"
 	"sync"
@@ -109,7 +108,8 @@ func (c *rdapClient) bootstrap(ctx context.Context) map[string]string {
 	var data struct {
 		Services [][][]string `json:"services"`
 	}
-	if err := json.NewDecoder(resp.Body).Decode(&data); err != nil {
+	body, err := readRegistryResponse(resp.Body)
+	if err != nil || json.Unmarshal(body, &data) != nil {
 		return nil
 	}
 	bases := make(map[string]string)
@@ -167,11 +167,12 @@ func (c *rdapClient) query(ctx context.Context, domain string, timeout time.Dura
 		return result, nil
 	}
 	if resp.StatusCode != http.StatusOK && resp.StatusCode != http.StatusNotFound {
+		result.upstreamLimited = resp.StatusCode == http.StatusTooManyRequests
 		result.NoRetry = resp.StatusCode >= 400 && resp.StatusCode < 500 && resp.StatusCode != http.StatusRequestTimeout
 		return result, fmt.Errorf("RDAP HTTP %d", resp.StatusCode)
 	}
 
-	body, err := io.ReadAll(resp.Body)
+	body, err := readRegistryResponse(resp.Body)
 	if err != nil {
 		return result, err
 	}

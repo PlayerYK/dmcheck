@@ -1,0 +1,86 @@
+package main
+
+import (
+	"embed"
+	"html"
+	"log"
+	"net/http"
+	"strings"
+)
+
+// Keep these assets out of the public file server, including localized URLs.
+//
+//go:embed adminui/*
+var adminFiles embed.FS
+
+func configuredTokenStore(api developerAPIConfig) *tokenStore {
+	if !api.Enabled {
+		return nil
+	}
+	if !api.enabled() {
+		log.Print("Developer API disabled. Check API_ADMIN_KEY_SHA256, API_TLDS and API limits.")
+		return nil
+	}
+	store, err := openTokenStore(api.DBPath)
+	if err != nil {
+		log.Print("Developer API disabled. Check API_DB_PATH, directory access and database permissions.")
+		return nil
+	}
+	return store
+}
+
+func adminRoutes(digest string, store *tokenStore) http.Handler {
+	mux := http.NewServeMux()
+	mux.Handle("/admin/api/", newTokenAdmin(digest, store))
+	asset := func(path, name, mime string) {
+		content, err := adminFiles.ReadFile("adminui/" + name)
+		if err != nil {
+			panic(err)
+		}
+		mux.HandleFunc("GET /admin/"+path, func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", mime+"; charset=utf-8")
+			w.Write(content)
+		})
+	}
+	asset("tokens", "tokens.html", "text/html")
+	asset("tokens.js", "tokens.js", "text/javascript")
+	asset("tokens.css", "tokens.css", "text/css")
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		h := w.Header()
+		h.Set("Cache-Control", "no-store")
+		h.Set("Content-Security-Policy", "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; frame-ancestors 'none'; form-action 'none'; base-uri 'none'")
+		h.Set("X-Content-Type-Options", "nosniff")
+		h.Set("X-Frame-Options", "DENY")
+		h.Set("Referrer-Policy", "same-origin")
+		h.Set("X-Robots-Tag", "noindex, nofollow")
+		mux.ServeHTTP(w, r)
+	})
+}
+
+// The playground is still an offline simulator. Only the contact link is
+// deployment-specific. Do not put any admin configuration in the public page.
+func playgroundMiddleware(next http.Handler, contact string) http.Handler {
+	page, err := staticFiles.ReadFile("static/api.html")
+	if err != nil {
+		panic(err)
+	}
+	link := ""
+	if contact != "" {
+		link = "<a class=\"api-link contact\" href=\"" + html.EscapeString(contact) + "\" rel=\"noreferrer\">Contact the operator for a token ↗</a>"
+	}
+	body := []byte(strings.Replace(string(page), "<!--API_CONTACT-->", link, 1))
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/api.html" {
+			next.ServeHTTP(w, r)
+			return
+		}
+		if r.Method != http.MethodGet && r.Method != http.MethodHead {
+			w.Header().Set("Allow", "GET, HEAD")
+			http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
+			return
+		}
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		w.Header().Set("Cache-Control", "no-store")
+		w.Write(body)
+	})
+}

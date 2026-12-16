@@ -1,0 +1,103 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>API Tokens · dmcheck</title>
+    <link rel="icon" href="/favicon.ico">
+    <link rel="stylesheet" href="/style.css?v=34">
+    <link rel="stylesheet" href="/admin/tokens.css">
+    <script src="/admin/tokens.js" defer></script>
+</head>
+<body>
+<main class="shell">
+    <header class="topbar">
+        <a class="brand" href="/" aria-label="dmcheck">
+            <img src="/dmcheck-logo.png" alt="">
+            <span class="brand-name">dmcheck</span>
+        </a>
+        <nav class="top-actions">
+            <a class="examples" href="/api.html" target="_blank" rel="noreferrer" data-label="examples"></a>
+            <a id="language" hreflang="zh" href="?lang=zh">中文</a>
+            <button type="button" class="secondary" id="logout" data-label="logout" hidden></button>
+        </nav>
+    </header>
+    <noscript>Enable JavaScript to manage API tokens.</noscript>
+
+    <section id="login" class="panel" hidden>
+        <h1 data-label="admin"></h1>
+        <form id="credentials" autocomplete="off">
+            <label for="key" data-label="key"></label>
+            <input type="password" id="key" autocomplete="off" required maxlength="512">
+            <p role="alert" id="loginError"></p>
+            <button type="submit" data-label="enter"></button>
+        </form>
+    </section>
+
+    <section id="management" hidden>
+        <div class="heading">
+            <h1 data-label="title"></h1>
+            <button type="button" id="newToken">
+                <svg width="18" height="18" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M2 9H16M9 2V16"/></svg>
+                <span data-label="create"></span>
+            </button>
+        </div>
+        <p id="listError" role="alert"></p>
+        <div class="panel" id="list" hidden>
+            <table>
+                <thead>
+                <tr>
+                    <th scope="col" data-label="note"></th>
+                    <th scope="col" data-label="tail"></th>
+                    <th scope="col" data-label="created"></th>
+                    <th scope="col" data-label="used"></th>
+                    <th scope="col" data-label="status"></th>
+                    <th scope="col" data-label="action"></th>
+                </tr>
+                </thead>
+                <tbody id="records"></tbody>
+            </table>
+        </div>
+        <div class="panel" id="empty" hidden>
+            <svg viewBox="0 0 24 24" width="36" height="36" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" fill="none" aria-hidden="true">
+                <path d="M14 13a6 6 0 1 0-3-3L2 19v3h4v-3h3v-2z"/><circle cx="17" cy="7" r="1"/>
+            </svg>
+            <p data-label="empty"></p>
+        </div>
+    </section>
+
+    <dialog id="issue" aria-labelledby="issueTitle">
+        <h2 id="issueTitle" data-label="create"></h2>
+        <form id="issueForm" autocomplete="off">
+            <label for="note" data-label="note"></label>
+            <input type="text" id="note" required autocomplete="off" autofocus>
+            <p role="alert" id="issueError"></p>
+            <div class="actions">
+                <button type="button" class="secondary" data-close data-label="cancel"></button>
+                <button type="submit" data-label="generate"></button>
+            </div>
+        </form>
+    </dialog>
+    <dialog id="issued" aria-labelledby="issuedTitle" aria-describedby="warning">
+        <h2 id="issuedTitle" data-label="issued"></h2>
+        <p id="warning" data-label="once"></p>
+        <textarea id="secret" rows="2" aria-label="API Token" autocomplete="off" spellcheck="false" readonly></textarea>
+        <p role="alert" id="copyError"></p>
+        <div class="actions">
+            <button type="button" class="secondary" data-close data-label="close"></button>
+            <button type="button" id="copy" data-label="copy" aria-live="polite" autofocus></button>
+        </div>
+    </dialog>
+    <dialog id="revoke" aria-labelledby="revokeTitle" aria-describedby="revokeTarget revokeWarning">
+        <h2 id="revokeTitle" data-label="confirm"></h2>
+        <p id="revokeTarget"></p>
+        <p id="revokeWarning" data-label="impact"></p>
+        <p role="alert" id="revokeError"></p>
+        <div class="actions">
+            <button type="button" class="secondary" data-close data-label="cancel" autofocus></button>
+            <button type="button" class="danger" id="confirmRevoke" data-label="revoke"></button>
+        </div>
+    </dialog>
+</main>
+</body>
+</html>

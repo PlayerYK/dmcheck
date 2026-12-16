@@ -1,0 +1,227 @@
+{
+  "openapi": "3.0.3",
+  "info": {
+    "title": "dmcheck domain availability API",
+    "version": "1.0.0",
+    "description": "The batch API is off by default. Contact the site operator privately for a token, base URL and allowed suffixes. The offline playground at /api.html shows a contact link when the operator enables the API and provides one. It never sends a live query or asks for a token."
+  },
+  "servers": [
+    { "url": "/", "description": "A dmcheck instance with the API enabled" }
+  ],
+  "paths": {
+    "/api/v1/check": {
+      "post": {
+        "operationId": "checkDomains",
+        "summary": "Check a batch of full domain names",
+        "description": "Every request requires a bearer token issued by this site. Each server process tracks limits independently for each token.\n\n- The **request allowance** refills at 30 per minute. Each token allows a burst of 3 requests and up to 3 in flight. An authenticated request that passes these limits counts before content type and body validation.\n- The **domain allowance** refills at 60 per minute by default, with a burst of one batch (up to 20 domains). Operators can lower the refill rate and batch size. The server reserves capacity for all distinct, valid, allowed names after normalization. Only lookups that start consume domain capacity, even if they later fail.\n- Each **batch** runs up to 2 checks at once with timeouts of 2.5 seconds per check and 8 seconds per batch. The response retains completed results if other lookups time out.",
+        "security": [
+          { "bearerAuth": [] }
+        ],
+        "requestBody": {
+          "required": true,
+          "description": "One JSON object with exactly one domains key. The raw request body may contain at most 8192 bytes. The batch size counts all entries, including duplicates.",
+          "content": {
+            "application/json": {
+              "schema": { "$ref": "#/components/schemas/CheckRequest" },
+              "example": { "domains": ["example.com", "sample.net"] }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "One result per input, in order, including duplicates. Inspect each status. An unknown result has an error code and leaves availability unresolved. All example statuses and times are simulated.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/CheckResponse" },
+                "examples": {
+                  "success": {
+                    "value": {
+                      "results": [
+                        { "index": 0, "domain": "example.com", "status": "registered", "checked_at": "2026-01-15T12:00:00Z" },
+                        { "index": 1, "domain": "sample.net", "status": "available", "checked_at": "2026-01-15T12:00:00Z" }
+                      ]
+                    }
+                  },
+                  "partial": {
+                    "summary": "An invalid name does not reject the batch",
+                    "value": {
+                      "results": [
+                        { "index": 0, "domain": "example.com", "status": "registered", "checked_at": "2026-01-15T12:00:00Z" },
+                        { "index": 1, "domain": "bad", "status": "unknown", "error": "invalid_domain" }
+                      ]
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid JSON, unexpected or repeated key, invalid array type, empty batch or too many entries.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/RequestError" },
+                "example": { "error": "invalid_request" }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid or revoked bearer token.",
+            "headers": {
+              "WWW-Authenticate": { "schema": { "type": "string", "example": "Bearer" } }
+            },
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/RequestError" },
+                "example": { "error": "unauthorized" }
+              }
+            }
+          },
+          "403": {
+            "description": "Cross-site browser requests can be blocked before the handler runs. Call this endpoint from your backend. The response body may be plain text."
+          },
+          "404": {
+            "description": "The endpoint can be absent when disabled. The response body is not guaranteed to be JSON."
+          },
+          "405": {
+            "description": "Only POST is supported.",
+            "headers": {
+              "Allow": { "schema": { "type": "string", "example": "POST" } }
+            },
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/RequestError" },
+                "example": { "error": "method_not_allowed" }
+              }
+            }
+          },
+          "413": {
+            "description": "Request body exceeds 8192 bytes.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/RequestError" },
+                "example": { "error": "payload_too_large" }
+              }
+            }
+          },
+          "415": {
+            "description": "Content-Type must be application/json.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/RequestError" },
+                "example": { "error": "unsupported_media_type" }
+              }
+            }
+          },
+          "429": {
+            "description": "This token reached its request rate or concurrency limit, or the batch needs more domain capacity than the token currently has. Other tokens retain their own allowances. Wait for Retry-After before trying again.",
+            "headers": {
+              "Retry-After": { "$ref": "#/components/headers/RetryAfter" }
+            },
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/RequestError" },
+                "example": { "error": "rate_limited" }
+              }
+            }
+          },
+          "503": {
+            "description": "The service is at capacity, the token store is unavailable or an upstream has requested a pause. Each process admits up to 4 concurrent lookup batches. While manual web lookups are active, it applies a limit of 2 to new admissions and lets running batches finish. Wait for Retry-After before trying again.",
+            "headers": {
+              "Retry-After": { "$ref": "#/components/headers/RetryAfter" }
+            },
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/RequestError" },
+                "example": { "error": "busy" }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "securitySchemes": {
+      "bearerAuth": {
+        "type": "http",
+        "scheme": "bearer",
+        "description": "Send `Authorization: Bearer <token>` from your backend over HTTPS to the issuing site. Keep the token out of URLs, browser code and logs. Ask the operator to revoke and replace a lost or exposed token."
+      }
+    },
+    "headers": {
+      "RetryAfter": {
+        "description": "Seconds to wait before retrying.",
+        "schema": { "type": "integer", "minimum": 1 }
+      }
+    },
+    "schemas": {
+      "CheckRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["domains"],
+        "properties": {
+          "domains": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 20,
+            "description": "Servers may set a lower limit. Use one ASCII label before a server-allowed suffix, including multi-label suffixes such as co.uk. Whitespace and one final root dot are trimmed. Invalid names return per-item errors.",
+            "items": { "type": "string" }
+          }
+        }
+      },
+      "CheckResponse": {
+        "type": "object",
+        "required": ["results"],
+        "properties": {
+          "results": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 20,
+            "items": {
+              "oneOf": [
+                { "$ref": "#/components/schemas/CheckedDomain" },
+                { "$ref": "#/components/schemas/UnknownDomain" }
+              ]
+            }
+          }
+        }
+      },
+      "CheckedDomain": {
+        "type": "object",
+        "required": ["index", "domain", "status", "checked_at"],
+        "additionalProperties": false,
+        "properties": {
+          "index": { "type": "integer", "minimum": 0, "maximum": 19, "description": "Zero-based input position." },
+          "domain": { "type": "string", "description": "Normalized lowercase domain name." },
+          "status": { "type": "string", "enum": ["available", "registered", "reserved"] },
+          "checked_at": { "type": "string", "format": "date-time", "description": "Check time in UTC, in RFC 3339 format." }
+        }
+      },
+      "UnknownDomain": {
+        "type": "object",
+        "required": ["index", "domain", "status", "error"],
+        "additionalProperties": false,
+        "properties": {
+          "index": { "type": "integer", "minimum": 0, "maximum": 19, "description": "Zero-based input position." },
+          "domain": { "type": "string", "description": "Trimmed name, lowercased only when syntax is valid." },
+          "status": { "type": "string", "enum": ["unknown"] },
+          "error": {
+            "type": "string",
+            "description": "Correct `invalid_domain` inputs and check the site's suffix list for `unsupported_suffix`. Retry only unresolved names after `lookup_failed` or `timeout`. For `upstream_limited`, allow the server's 30-second pause to expire before retrying.",
+            "enum": ["invalid_domain", "unsupported_suffix", "lookup_failed", "timeout", "upstream_limited"]
+          }
+        }
+      },
+      "RequestError": {
+        "type": "object",
+        "required": ["error"],
+        "properties": {
+          "error": {
+            "type": "string",
+            "enum": ["invalid_request", "unauthorized", "method_not_allowed", "payload_too_large", "unsupported_media_type", "rate_limited", "busy"]
+          }
+        }
+      }
+    }
+  }
+}

@@ -1,0 +1,127 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self'; img-src 'self'; script-src 'self'; connect-src 'none'; form-action 'none'; base-uri 'none'">
+    <title>Domain availability API playground · dmcheck</title>
+    <meta name="description" content="Simulate a batch domain check in your browser. Explore the dmcheck v1 response format, error cases and OpenAPI specification for self-hosted servers.">
+    <link rel="icon" href="/favicon.ico">
+    <link rel="stylesheet" href="/style.css?v=34">
+    <link rel="stylesheet" href="/api.css?v=2">
+    <script src="/api.js?v=2"></script>
+</head>
+<body>
+<main class="shell">
+    <header class="topbar">
+        <a class="brand" href="/" aria-label="dmcheck home">
+            <img src="/dmcheck-logo.png" alt="">
+            <span class="brand-mark">
+                <span class="brand-name">dmcheck</span>
+                <span class="brand-sub">developers</span>
+            </span>
+        </a>
+        <div class="top-actions">
+            <a class="api-link" href="/">Domain checker</a>
+            <button type="button" id="themeToggle" class="theme-toggle" aria-label="Dark theme" aria-pressed="false">
+                <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <path class="moon" d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/>
+                    <g class="sun"><circle cx="12" cy="12" r="5"/><path d="M12 1v2m0 18v2M1 12h2m18 0h2M4.2 4.2l1.5 1.5m12.6 12.6 1.5 1.5m0-15.6-1.5 1.5M5.7 18.3l-1.5 1.5"/></g>
+                </svg>
+            </button>
+        </div>
+    </header>
+
+    <div class="api-title">
+        <h1>API playground</h1>
+        <span class="simulation">Simulation only</span>
+        <!--API_CONTACT-->
+    </div>
+    <p class="api-intro">Try a batch domain check in your browser. No names are sent. All statuses and timestamps are simulated.</p>
+    <noscript>Enable JavaScript to run the local simulation.</noscript>
+
+    <section class="playground" aria-label="Batch domain check">
+        <div class="bar endpoint">
+            <code><b>POST</b> /api/v1/check</code>
+            <a class="api-link" href="/openapi.json" download>
+                <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <path d="M12 3v12m-5-5 5 5 5-5M4 15v5h16v-5"/>
+                </svg>
+                OpenAPI JSON
+            </a>
+        </div>
+        <div class="panes">
+            <div class="request">
+                <div class="bar">
+                    <label for="domains">Domains</label>
+                    <button type="button" id="reset" class="api-link">Reset example</button>
+                </div>
+                <textarea id="domains" rows="4" spellcheck="false" autocapitalize="off" autocomplete="off" autocorrect="off" aria-describedby="domainHelp">example.com
+sample.net</textarea>
+                <p id="domainHelp">One name per line, up to 20. Mock suffixes include <code>.com</code>, <code>.net</code>, <code>.io</code> and <code>.co.uk</code>.</p>
+                <label for="scenario">Mock response</label>
+                <select id="scenario" aria-describedby="scenarioHelp">
+                    <option value="">Use the domain list</option>
+                    <option value="timeout">200 · Lookup timeout</option>
+                    <option value="400">400 · Bad request</option>
+                    <option value="401">401 · Unauthorized</option>
+                    <option value="405">405 · Method not allowed</option>
+                    <option value="413">413 · Payload too large</option>
+                    <option value="415">415 · Unsupported media type</option>
+                    <option value="429">429 · Rate limited</option>
+                    <option value="503">503 · Service busy</option>
+                </select>
+                <p id="scenarioHelp">Error examples leave the cURL request unchanged.</p>
+                <button id="simulate" type="button">
+                    <svg viewBox="0 0 24 24" fill="currentColor" width="16" height="16" aria-hidden="true"><path d="M6 3v18l15-9z"/></svg>
+                    Run simulation
+                </button>
+            </div>
+            <div class="response">
+                <div class="bar">
+                    <h2 id="responseTitle">Simulated response</h2>
+                    <output id="status"></output>
+                </div>
+                <code id="responseHeader" hidden></code>
+                <pre id="response" tabindex="0" aria-labelledby="responseTitle"></pre>
+            </div>
+        </div>
+        <div class="command">
+            <div class="bar">
+                <h2 id="commandTitle">cURL for your server</h2>
+                <button type="button" class="api-link" id="copyCommand">
+                    <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" aria-hidden="true">
+                        <rect x="8" y="8" width="13" height="13" rx="2"/><path d="M15 5V3H3v12h2"/>
+                    </svg>
+                    <span aria-live="polite">Copy cURL</span>
+                </button>
+            </div>
+            <pre id="command" tabindex="0" aria-labelledby="commandTitle"></pre>
+            <p>In your terminal, set <code>DMCHECK_BASE_URL</code> to the issuing site's URL and <code>DMCHECK_API_KEY</code> to your token. Running cURL sends the names and token to that site. Keep tokens out of this page.</p>
+        </div>
+    </section>
+
+    <section class="reference" aria-labelledby="referenceTitle">
+        <h2 id="referenceTitle">Using a self-hosted server</h2>
+        <dl>
+            <dt>Access</dt>
+            <dd>The API is off by default (404). If enabled, contact the site operator privately for a token. Use the contact link above when available. Send <code>Authorization: Bearer &lt;token&gt;</code> from your backend over HTTPS.</dd>
+            <dt>Request</dt>
+            <dd>Send a JSON object with a single <code>domains</code> array. Include up to 20 full ASCII names, counting duplicates, within 8,192 bytes. Use one label before an allowed suffix. Operators can lower the batch size and choose the allowed suffixes.</dd>
+            <dt>Limits</dt>
+            <dd>Each token has its own limits. The default allowance refills at 30 requests and 60 domains per minute. Bursts allow 3 requests and 20 domains, with up to 3 requests in flight. Requests count before body validation. Each distinct normalized name counts once per batch when its lookup starts.</dd>
+            <dt>Results</dt>
+            <dd>Check every result even on HTTP 200. Each keeps its zero-based <code>index</code>. Confirmed statuses include a UTC <code>checked_at</code> timestamp. An <code>unknown</code> result includes an <code>error</code> and leaves availability unresolved.</dd>
+            <dt>Retries</dt>
+            <dd>HTTP 429 means your token reached a limit. HTTP 503 means the service is temporarily unavailable. In either case, wait the number of seconds in <code>Retry-After</code>.</dd>
+        </dl>
+    </section>
+    <footer class="help-footer">
+        <a href="/">Domain checker</a>
+        <a href="/faq.html">FAQ</a>
+        <a href="/privacy.html">Privacy</a>
+        <a href="/tos.html">Terms</a>
+    </footer>
+</main>
+</body>
+</html>

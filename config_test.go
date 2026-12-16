@@ -2,6 +2,7 @@ package main
 
 import (
 	"os"
+	"strings"
 	"testing"
 	"time"
 
@@ -19,6 +20,14 @@ func clearRuntimeEnv(t *testing.T) {
 		"AVAILABLE_CACHE_TTL",
 		"REGISTERED_CACHE_TTL",
 		"REGISTRAR_PRICES_ENABLED",
+		"INSTANT_TLDS",
+		"INSTANT_LIVE",
+		"API_TLDS",
+		"API_ENABLED", "API_ADMIN_KEY_SHA256", "API_CONTACT", "API_DB_PATH",
+		"API_TOKEN_SHA256",
+		"API_ANONYMOUS",
+		"API_MAX_BATCH",
+		"API_DOMAINS_PER_MINUTE",
 		"GA_ID",
 		"SITE_URL",
 		"APP_VERSION",
@@ -59,6 +68,9 @@ func TestLoadEnvConfigDefaults(t *testing.T) {
 	if cfg.RegistrarPricesEnabled {
 		t.Fatalf("RegistrarPricesEnabled = true, want false")
 	}
+	if len(cfg.InstantTLDs) != 0 || cfg.instantMode() != "off" {
+		t.Fatal("instant queries must be disabled by default")
+	}
 	if cfg.SiteURL != "https://dmcheck.app" {
 		t.Fatalf("SiteURL = %q, want https://dmcheck.app", cfg.SiteURL)
 	}
@@ -74,6 +86,8 @@ func TestLoadEnvConfigOverrides(t *testing.T) {
 	t.Setenv("AVAILABLE_CACHE_TTL", "9m")
 	t.Setenv("REGISTERED_CACHE_TTL", "48h")
 	t.Setenv("REGISTRAR_PRICES_ENABLED", "true")
+	t.Setenv("INSTANT_TLDS", " .COM, co.uk ,com,*,.bad..tld,>")
+	t.Setenv("INSTANT_LIVE", "true")
 	t.Setenv("GA_ID", "G-TEST")
 	t.Setenv("SITE_URL", "https://example.test/")
 	t.Setenv("APP_VERSION", "v-test")
@@ -98,7 +112,56 @@ func TestLoadEnvConfigOverrides(t *testing.T) {
 	if !cfg.RegistrarPricesEnabled {
 		t.Fatalf("RegistrarPricesEnabled = false, want true")
 	}
+	if cfg.instantMode() != "live" || len(cfg.InstantTLDs) != 2 || cfg.InstantTLDs[0] != "com" || cfg.InstantTLDs[1] != "co.uk" {
+		t.Fatalf("invalid instant suffix configuration: %v", cfg.InstantTLDs)
+	}
 	if cfg.GAID != "G-TEST" || cfg.SiteURL != "https://example.test" || cfg.AppVersion != "v-test" {
 		t.Fatalf("site config = %+v", cfg)
+	}
+}
+
+func TestInstantAndAPIAccess(t *testing.T) {
+	clearRuntimeEnv(t)
+	if loadEnvConfig().DeveloperAPI.enabled() {
+		t.Fatal("developer API enabled by default")
+	}
+	t.Setenv("INSTANT_TLDS", "com")
+	if loadEnvConfig().instantMode() != "cache" {
+		t.Fatal("listing suffixes must not enable live checks")
+	}
+	t.Setenv("REDIS_ADDR", "")
+	if loadEnvConfig().instantMode() != "memory" {
+		t.Fatal("without Redis the default must stay in the browser")
+	}
+	t.Setenv("API_TLDS", " .COM, co.uk, com,*,")
+	if loadEnvConfig().DeveloperAPI.enabled() {
+		t.Fatal("a suffix list alone is insufficient")
+	}
+	t.Setenv("API_ANONYMOUS", "true")
+	t.Setenv("API_TOKEN_SHA256", strings.Repeat("b", 64))
+	if loadEnvConfig().DeveloperAPI.enabled() {
+		t.Fatal("legacy settings must not enable API")
+	}
+	t.Setenv("API_ENABLED", "true")
+	if loadEnvConfig().DeveloperAPI.enabled() {
+		t.Fatal("missing admin key must disable API")
+	}
+	t.Setenv("API_ADMIN_KEY_SHA256", strings.Repeat("a", 64))
+	t.Setenv("API_CONTACT", "mailto:owner@example.org")
+	t.Setenv("API_DB_PATH", "/tmp/db.sqlite")
+	t.Setenv("API_MAX_BATCH", "3")
+	t.Setenv("API_DOMAINS_PER_MINUTE", "9")
+	api := loadEnvConfig().DeveloperAPI
+	if !api.enabled() || api.Contact != "mailto:owner@example.org" || api.DBPath != "/tmp/db.sqlite" || len(api.TLDs) != 2 || api.TLDs[1] != "co.uk" || api.MaxBatch != 3 || api.DomainsPerMinute != 9 {
+		t.Fatal("custom API controls not applied")
+	}
+	for _, key := range []string{"API_MAX_BATCH", "API_DOMAINS_PER_MINUTE"} {
+		for _, invalid := range []string{"-1", "0", "invalid", "61"} {
+			t.Setenv(key, invalid)
+			if loadEnvConfig().DeveloperAPI.enabled() {
+				t.Errorf("invalid %s must disable the API", key)
+			}
+		}
+		t.Setenv(key, "")
 	}
 }

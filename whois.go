@@ -2,15 +2,28 @@ package main
 
 import (
 	"context"
+	"errors"
 	"io"
 	"net"
 	"strings"
 	"time"
 )
 
+const maxRegistryBytes = 1 << 20
+
+// Never interpret a truncated reply as evidence that a domain is available.
+func readRegistryResponse(r io.Reader) ([]byte, error) {
+	body, err := io.ReadAll(io.LimitReader(r, maxRegistryBytes+1))
+	if len(body) > maxRegistryBytes {
+		return nil, errors.New("registry response exceeds 1 MiB")
+	}
+	return body, err
+}
+
 type DomainResult struct {
 	Domain              string               `json:"domain"`
 	Status              string               `json:"status"`
+	CheckedAt           string               `json:"checked_at,omitempty"`
 	NoRetry             bool                 `json:"no_retry,omitempty"`
 	Registered          string               `json:"registered,omitempty"`
 	Expires             string               `json:"expires,omitempty"`
@@ -20,24 +33,30 @@ type DomainResult struct {
 	DomainStatus        []string             `json:"domain_status,omitempty"`
 	RawWhois            string               `json:"raw_whois,omitempty"`
 	RegistrationOptions []RegistrationOption `json:"registration_options,omitempty"`
+
+	// Only an explicit upstream busy/limit signal warrants a site-wide
+	// API pause. NoRetry can also mean an unsupported suffix or a proxy miss.
+	upstreamLimited bool
 }
 
 func (r DomainResult) summary() DomainResult {
 	return DomainResult{
-		Domain: r.Domain, Status: r.Status, NoRetry: r.NoRetry,
+		Domain: r.Domain, Status: r.Status, CheckedAt: r.CheckedAt, NoRetry: r.NoRetry,
 		Registered: r.Registered, Expires: r.Expires,
 	}
+}
+
+func checkedNow() string {
+	return time.Now().UTC().Format("2006-01-02T15:04:05.000Z")
 }
 
 var whoisServers = map[string]string{}
 
 var DefaultTLDs []string
 
-var whoisJunkPhrases = []string{
-	"tld is not supported",
+var whoisBusyPhrases = []string{
 	"server is busy",
 	"try again later",
-	"access denied",
 	"query rate limit",
 	"rate limited",
 	"too many requests",
@@ -60,7 +79,7 @@ func whoisQuery(ctx context.Context, domain, server string, timeout time.Duratio
 		return "", err
 	}
 
-	buf, err := io.ReadAll(conn)
+	buf, err := readRegistryResponse(conn)
 	if err != nil {
 		return "", err
 	}
@@ -95,8 +114,9 @@ func parseWhoisRaw(domain, raw string) (DomainResult, string) {
 	for line := range strings.SplitSeq(raw, "\n") {
 		trimmed := strings.TrimSpace(line)
 		ll := strings.ToLower(trimmed)
-		if containsAny(ll, whoisJunkPhrases...) {
-			return DomainResult{Domain: domain, Status: "unknown", NoRetry: true}, ""
+		busy := containsAny(ll, whoisBusyPhrases...)
+		if busy || containsAny(ll, "tld is not supported", "access denied") {
+			return DomainResult{Domain: domain, Status: "unknown", NoRetry: true, upstreamLimited: busy}, ""
 		}
 		switch {
 		case strings.HasPrefix(ll, "domain name:"), strings.HasPrefix(ll, "domain:"), strings.HasPrefix(ll, "domain-name:"):

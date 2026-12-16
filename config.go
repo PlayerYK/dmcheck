@@ -4,7 +4,10 @@ import (
 	"embed"
 	"encoding/json"
 	"log"
+	"net/mail"
+	"net/url"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -23,6 +26,9 @@ type runtimeConfig struct {
 	AvailableCacheTTL      time.Duration
 	RegisteredCacheTTL     time.Duration
 	RegistrarPricesEnabled bool
+	InstantTLDs            []string
+	InstantLive            bool
+	DeveloperAPI           developerAPIConfig
 	GAID                   string
 	SiteURL                string
 	AppVersion             string
@@ -92,10 +98,84 @@ func loadEnvConfig() runtimeConfig {
 	cfg.AvailableCacheTTL = envDuration("AVAILABLE_CACHE_TTL", cfg.AvailableCacheTTL)
 	cfg.RegisteredCacheTTL = envDuration("REGISTERED_CACHE_TTL", cfg.RegisteredCacheTTL)
 	cfg.RegistrarPricesEnabled = envBool("REGISTRAR_PRICES_ENABLED", cfg.RegistrarPricesEnabled)
+	cfg.InstantLive = envBool("INSTANT_LIVE", false)
+	cfg.InstantTLDs = envSuffixes("INSTANT_TLDS")
+	cfg.DeveloperAPI = developerAPIConfig{
+		TLDs:             envSuffixes("API_TLDS"),
+		Enabled:          envBool("API_ENABLED", false),
+		AdminKeySHA256:   strings.TrimSpace(os.Getenv("API_ADMIN_KEY_SHA256")),
+		DBPath:           envString("API_DB_PATH", "data/dmcheck-tokens.sqlite"),
+		Contact:          apiContact(strings.TrimSpace(os.Getenv("API_CONTACT"))),
+		MaxBatch:         apiLimit("API_MAX_BATCH", developerMaxBatch),
+		DomainsPerMinute: apiLimit("API_DOMAINS_PER_MINUTE", developerMaxPerMin),
+	}
+	if os.Getenv("API_TOKEN_SHA256") != "" || os.Getenv("API_ANONYMOUS") != "" {
+		log.Print("Ignoring obsolete API_TOKEN_SHA256 and API_ANONYMOUS. To enable the API, configure a new admin key and issue new tokens.")
+	}
 	cfg.GAID = envString("GA_ID", cfg.GAID)
 	cfg.SiteURL = strings.TrimRight(envString("SITE_URL", cfg.SiteURL), "/")
 	cfg.AppVersion = envString("APP_VERSION", cfg.AppVersion)
 	return cfg
+}
+
+// Allow a single email address or a private contact page, never HTML or mail headers.
+func apiContact(raw string) string {
+	if raw == "" {
+		return ""
+	}
+	u, err := url.Parse(raw)
+	if err == nil && u.User == nil {
+		if u.Scheme == "https" && u.Hostname() != "" && !strings.ContainsAny(raw, " \\") {
+			return u.String()
+		}
+		if u.Scheme == "mailto" && u.Opaque != "" && !strings.ContainsAny(raw, "?#%") {
+			if address, err := mail.ParseAddress(u.Opaque); err == nil && address.Address == u.Opaque {
+				return u.String()
+			}
+		}
+	}
+	log.Print("Invalid API_CONTACT. Use mailto:address or an HTTPS link. Hiding the contact link.")
+	return ""
+}
+
+// A typo in an operator's custom cap must not open a higher default quota.
+func apiLimit(key string, maximum int) int {
+	raw := strings.TrimSpace(os.Getenv(key))
+	if raw == "" {
+		return maximum
+	}
+	n, err := strconv.Atoi(raw)
+	if err != nil || n < 1 || n > maximum {
+		log.Printf("Invalid %s: expected 1..%d, disabling developer API", key, maximum)
+		return -1
+	}
+	return n
+}
+
+func envSuffixes(key string) []string {
+	var allowed []string
+	for _, entry := range strings.Split(os.Getenv(key), ",") {
+		suffix := strings.TrimPrefix(normalizeDomain(entry), ".")
+		if isValidDomainSuffix(suffix) && !slices.Contains(allowed, suffix) {
+			allowed = append(allowed, suffix)
+		}
+	}
+	return allowed
+}
+
+// Advertise the exact data path to the browser. A cache outage must never
+// send unfinished names to a registry when the operator expected cache hits.
+func (cfg runtimeConfig) instantMode() string {
+	if len(cfg.InstantTLDs) == 0 {
+		return "off"
+	}
+	if cfg.InstantLive {
+		return "live"
+	}
+	if cfg.RedisAddr == "" {
+		return "memory"
+	}
+	return "cache"
 }
 
 func envString(key, fallback string) string {

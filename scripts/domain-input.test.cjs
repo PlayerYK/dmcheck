@@ -10,6 +10,7 @@ const source = fs.readFileSync(path.join(__dirname, '../static/app.js'), 'utf8')
 const startup = '  init();\n})();';
 assert.equal(source.split(startup).length, 2, 'expected one browser startup entry');
 const elements = new Map();
+elements.set('#searchForm', {dataset: {maxTlds: '100'}});
 const context = {
   document: {
     querySelector(selector) {

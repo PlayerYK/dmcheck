@@ -16,6 +16,11 @@ import (
 
 var validKeyword = regexp.MustCompile(`^[a-zA-Z0-9]([a-zA-Z0-9-]*[a-zA-Z0-9])?$`)
 
+const (
+	maxSearchTLDs    = 100
+	webLookupTimeout = 60 * time.Second
+)
+
 func isValidDomainLabel(label string) bool {
 	return len(label) > 0 && len(label) <= 63 && validKeyword.MatchString(label)
 }
@@ -42,7 +47,7 @@ func isValidDomainName(domain string) bool {
 func searchTLDs(keyword, raw string) ([]string, error) {
 	var tlds []string
 	seen := make(map[string]bool)
-	for _, suffix := range strings.Split(raw, ",") {
+	for suffix := range strings.SplitSeq(raw, ",") {
 		suffix = normalizeDomain(suffix)
 		if suffix == "" {
 			continue
@@ -52,11 +57,17 @@ func searchTLDs(keyword, raw string) ([]string, error) {
 			return nil, fmt.Errorf("invalid TLD: %s", suffix)
 		}
 		if !seen[suffix] {
+			if len(tlds) >= maxSearchTLDs {
+				return nil, fmt.Errorf("too many TLDs: maximum %d", maxSearchTLDs)
+			}
 			tlds = append(tlds, suffix)
 			seen[suffix] = true
 		}
 	}
 	if len(tlds) == 0 {
+		if len(DefaultTLDs) > maxSearchTLDs {
+			return nil, fmt.Errorf("too many TLDs: maximum %d", maxSearchTLDs)
+		}
 		return append([]string(nil), DefaultTLDs...), nil
 	}
 	return tlds, nil
@@ -147,6 +158,7 @@ func (resolver *domainResolver) handleSearch(rdb *redis.Client) http.HandlerFunc
 			results = make([]DomainResult, len(domains))
 		}
 
+		started := false
 		emit := func(index int, result DomainResult) error {
 			if summary {
 				result = result.summary()
@@ -161,6 +173,7 @@ func (resolver *domainResolver) handleSearch(rdb *redis.Client) http.HandlerFunc
 			if err != nil {
 				return err
 			}
+			started = true
 			if _, err := fmt.Fprintf(w, "data: %s\n\n", data); err != nil {
 				return err
 			}
@@ -168,7 +181,14 @@ func (resolver *domainResolver) handleSearch(rdb *redis.Client) http.HandlerFunc
 			return nil
 		}
 
-		if !resolver.search(r.Context(), rdb, domains, priority, summary, emit) {
+		ctx, cancel := context.WithTimeout(r.Context(), webLookupTimeout)
+		defer cancel()
+		if !resolver.search(ctx, rdb, domains, priority, summary, emit) {
+			// An open stream must end without a done event so that the
+			// browser keeps completed rows and can retry only missing ones.
+			if !started && ctx.Err() == context.DeadlineExceeded {
+				writeError(w, http.StatusGatewayTimeout, "lookup timeout")
+			}
 			return
 		}
 		if stream {
@@ -288,8 +308,10 @@ func (resolver *domainResolver) handleWhois(rdb *redis.Client) http.HandlerFunc 
 		if r.Context().Err() != nil {
 			return
 		}
+		ctx, cancel := context.WithTimeout(r.Context(), webLookupTimeout)
+		defer cancel()
 		call := resolver.start(lookupKey{domain: domain})
-		if result, ok := resolver.wait(r.Context(), call); ok {
+		if result, ok := resolver.wait(ctx, call); ok {
 			if rdb != nil && result.Status == "available" && AppConfig.AvailableCacheTTL <= 0 {
 				// Live details can contradict a cached registration. Expire
 				// that entry without caching the available result.
@@ -302,6 +324,8 @@ func (resolver *domainResolver) handleWhois(rdb *redis.Client) http.HandlerFunc 
 				setCache(r.Context(), rdb, result, false)
 			}
 			writeJSON(w, http.StatusOK, addRegistrationOptions(result))
+		} else if ctx.Err() == context.DeadlineExceeded {
+			writeError(w, http.StatusGatewayTimeout, "lookup timeout")
 		}
 	}
 }
@@ -334,6 +358,14 @@ func readCache(ctx context.Context, rdb *redis.Client, domains []string) map[str
 		var result DomainResult
 		if json.Unmarshal([]byte(raw), &result) != nil || result.Domain != domains[i] {
 			continue
+		}
+		// Keep legacy entries for manual searches until Redis expires them.
+		// Never turn a cache read into a fresh observation.
+		if result.CheckedAt != "" {
+			checked, err := time.Parse(time.RFC3339, result.CheckedAt)
+			if err != nil || checked.After(now) {
+				result.CheckedAt = ""
+			}
 		}
 		if _, ok := cacheTTL(result, now); ok {
 			cached[result.Domain] = result

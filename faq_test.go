@@ -139,8 +139,14 @@ func TestFAQRoutesRenderTranslatedContentAndSEO(t *testing.T) {
 					}
 				}
 			}
-			if !strings.Contains(string(langPages[locale.lang]), `href="`+locale.path+`"`) {
+			home := string(langPages[locale.lang])
+			if !strings.Contains(home, `href="`+locale.path+`"`) {
 				t.Errorf("home page does not link to the local FAQ %s", locale.path)
+			}
+			for _, key := range []string{"seoLead", "tldToggle"} {
+				if tr[key] == "" || !strings.Contains(home, `data-i18n="`+key+`">`+escapeHTML(tr[key])+`<`) {
+					t.Errorf("initial home page HTML is missing translated %s", key)
+				}
 			}
 		})
 	}

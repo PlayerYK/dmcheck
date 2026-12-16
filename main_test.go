@@ -3,6 +3,7 @@ package main
 import (
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 )
 
@@ -64,4 +65,78 @@ func TestCanonicalHostUsesConfiguredOrigin(t *testing.T) {
 	if got := recorder.Header().Get("Location"); got != "http://example.test:3300/zh/?q=test" {
 		t.Fatalf("Location = %q", got)
 	}
+}
+
+func TestOptionalRoutes(t *testing.T) {
+	original, home, faq := AppConfig, langPages, faqPages
+	t.Cleanup(func() { AppConfig, langPages, faqPages = original, home, faq })
+	AppConfig = defaultRuntimeConfig()
+	AppConfig.AppVersion = "test"
+	AppConfig.RedisAddr = ""
+	AppConfig.InstantTLDs = []string{"com"}
+	serve := func(h http.Handler, method, path string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(method, path, nil)
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		return rec
+	}
+	handler := newHandler(nil, previewLimiter(), nil)
+	for _, path := range []string{"/api/preview", developerAPIPath} {
+		w := serve(handler, "POST", path)
+		if w.Code != 404 || w.Header().Get("Access-Control-Allow-Origin") != "" {
+			t.Fatalf("disabled %s: %d %v", path, w.Code, w.Header())
+		}
+	}
+	for _, path := range []string{"/api.html", "/api.js", "/api.css", "/openapi.json"} {
+		if w := serve(handler, "GET", path); w.Code != 200 {
+			t.Errorf("offline documentation %s returned %d", path, w.Code)
+		}
+	}
+	for _, lang := range allLangs {
+		page := string(langPages[lang])
+		if !strings.Contains(page, `data-mode="memory"`) || strings.Count(page, `id="resultsList"`) != 1 ||
+			strings.Contains(page, "instantRows") || !strings.Contains(page, `href="/api.html"`) ||
+			!strings.Contains(string(faqPages[lang]), `href="/api.html"`) {
+			t.Errorf("%s missing localized preview or API docs", lang)
+		}
+	}
+	AppConfig.InstantLive = true
+	AppConfig.DeveloperAPI = developerConfig("com")
+	AppConfig.DeveloperAPI.DBPath = t.TempDir() + "/tokens.sqlite"
+	store := configuredTokenStore(AppConfig.DeveloperAPI)
+	if store == nil {
+		t.Fatal("expected token store")
+	}
+	t.Cleanup(func() { store.Close() })
+	handler = newHandler(nil, previewLimiter(), store)
+	if w := serve(handler, "POST", developerAPIPath); w.Code != 401 || w.Header().Get("Access-Control-Allow-Origin") != "" {
+		t.Fatalf("token-only API returned %d %v", w.Code, w.Header())
+	}
+	if w := serve(handler, "GET", "/api/preview"); w.Code != 405 {
+		t.Fatalf("live preview route returned %d", w.Code)
+	}
+	req := httptest.NewRequest("POST", developerAPIPath, nil)
+	req.Header.Set("Sec-Fetch-Site", "cross-site")
+	rec := httptest.NewRecorder()
+	handler.ServeHTTP(rec, req)
+	if rec.Code != 403 {
+		t.Errorf("cross-site API returned %d", rec.Code)
+	}
+}
+
+func TestPreviewCacheStartupModes(t *testing.T) {
+	cfg := defaultRuntimeConfig()
+	cfg.InstantTLDs = []string{"com"}
+	cfg.RedisAddr = ""
+	if cacheClient(cfg) != nil || cfg.instantMode() != "memory" {
+		t.Fatal("explicitly disabled Redis should keep previews in memory")
+	}
+	// No listener is required. A pending Redis startup should not permanently
+	// disable previews or cause a fail-open registry lookup.
+	cfg.RedisAddr = "127.0.0.1:0"
+	client := cacheClient(cfg)
+	if client == nil || cfg.instantMode() != "cache" {
+		t.Fatal("cache-only startup must tolerate a late Redis server")
+	}
+	client.Close()
 }

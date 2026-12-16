@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http/httptest"
 	"reflect"
+	"strings"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -49,6 +50,45 @@ func TestReadCacheBatch(t *testing.T) {
 	if len(got) != 1 || got["hit.test"].Status != "registered" {
 		t.Fatalf("cache hits: %+v", got)
 	}
+}
+
+func TestSummaryPreservesCacheCheckTime(t *testing.T) {
+	var cached any
+	var writes int
+	rdb := fakeCache(t, func(_ context.Context, cmd redis.Cmder) error {
+		switch cmd.Name() {
+		case "mget":
+			cmd.(*redis.SliceCmd).SetVal([]any{cached})
+		case "set":
+			writes++
+			cached = string(cmd.Args()[2].([]byte))
+		default:
+			t.Errorf("unexpected command %s", cmd.Name())
+		}
+		return nil
+	})
+	synctest.Test(t, func(t *testing.T) {
+		search := localResolver(t).handleSearch(rdb)
+		check := func(want string) {
+			t.Helper()
+			w := httptest.NewRecorder()
+			search(w, httptest.NewRequest("GET", "/api/search?keyword=abc.com&mode=summary&stream=true", nil))
+			line, _, _ := strings.Cut(w.Body.String(), "\n")
+			var result DomainResult
+			if json.Unmarshal([]byte(strings.TrimPrefix(line, "data: ")), &result) != nil ||
+				result.Status != "registered" || result.CheckedAt != want || writes != 1 {
+				t.Fatalf("want checked_at %q and a single write, got %q (%d writes)", want, line, writes)
+			}
+		}
+		stamp := checkedNow()
+		check(stamp)
+		time.Sleep(time.Minute)
+		check(stamp)
+		cached = `{"domain":"abc.com","status":"registered"}`
+		check("")
+		cached = `{"domain":"abc.com","status":"registered","checked_at":"broken"}`
+		check("")
+	})
 }
 
 func TestLiveAvailableInvalidatesRegistration(t *testing.T) {

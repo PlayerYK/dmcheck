@@ -21,14 +21,24 @@ type whoisQueue struct {
 }
 
 type whoisSlot struct {
-	server string
-	ready  chan struct{}
+	server  string
+	ready   chan struct{}
+	preview bool
 }
 
 func (q *whoisQueue) enqueue(server string) *whoisSlot {
-	slot := &whoisSlot{server, make(chan struct{})}
+	return q.reserve(server, false)
+}
+
+func (q *whoisQueue) reserve(server string, preview bool) *whoisSlot {
+	slot := &whoisSlot{server: server, ready: make(chan struct{}), preview: preview}
 	q.mu.Lock()
-	q.waiting = append(q.waiting, slot)
+	// Manual searches and details always go ahead of queued previews.
+	i := len(q.waiting)
+	for !preview && i > 0 && q.waiting[i-1].preview {
+		i--
+	}
+	q.waiting = slices.Insert(q.waiting, i, slot)
 	q.dispatch()
 	q.mu.Unlock()
 	return slot
@@ -127,6 +137,7 @@ func (r *domainResolver) start(key lookupKey) *lookupCall {
 	go func() {
 		defer cancel()
 		call.result = r.resolve(ctx, key, slot)
+		call.result.CheckedAt = checkedNow()
 		r.mu.Lock()
 		if r.pending[key] == call {
 			delete(r.pending, key)

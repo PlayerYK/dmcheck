@@ -1,26 +1,30 @@
 # dmcheck
 
-语言：[English](README.md) | 简体中文
+[English](README.md) · 简体中文
 
-**[dmcheck.app](https://dmcheck.app)** 可以免费批量查询多个后缀下的域名是否可注册，并比较可注册域名的注册商报价。
+**[dmcheck](https://dmcheck.app)** 是可自部署的开源域名查询工具。输入一个关键词即可同时检查多个后缀，也可以在自己的站点开放批量查询 API。
+
+[快速开始](#快速开始) · [API 调用示例](#自部署批量-api) · [站长指南](docs/api.zh-CN.md) · [环境变量](#环境变量) · [部署](#部署)
 
 ## 功能
 
 - **输入和预览** — 可输入关键词，也可输入带后缀的名称，例如 `my site.com`。预览会显示词组如何拼接以及输入的后缀。默认查询 15 个后缀，可在浏览器中编辑、排序并保存。
+- **可选的即时查询** — 站长配置后，访客可主动开启。输入停顿时，已有结果直接显示在查询表中，按回车补齐其余结果。未命中时仍可照常查询。
 - **实时结果** — 按回车或点击查询后，候选域名立即列出，注册状态逐行更新。明确输入的域名置顶并优先调度。查询过程中可以提交新词，连接中断后可以重试未完成的项目。查询完成后，其余结果优先显示可注册的域名。列表区分已注册、注册局保留和未知状态，并在有数据时显示注册日期。
 - **按需查看详情** — 打开结果可查看注册商、注册日期、域名服务器、状态码和原始 WHOIS。列表优先返回注册状态，不等待注册商补齐详情。详情抽屉先展示列表结果，再实时查询。网站截图和 favicon 按需加载。
-- **注册商比价** — 可注册域名有报价时，线上会在结果旁显示最低首年价。打开比价抽屉可查看美元首年价、已有的续费价、价格来源和注册链接。
+- **注册商比价** — 自部署时可选择开启。报价来自手动更新的参考表，覆盖范围和日期见[比价说明](#注册商跳转和价格比价)。打开比价抽屉可查看美元首年价、已有的续费价、价格来源和注册链接。
 - **分享查询结果** — 可先预览紧凑的 PNG，再复制、下载，或在支持的设备上分享。
-- **界面** — 提供 Graphite 和 Carbon 两种主题、独立的 FAQ，以及英语、中文、日语、韩语和西班牙语。
+- **开发者 API** — 默认关闭。站长可在管理页生成和撤销 Token，调用方无需注册。每个 Token 独立限流。
+- **界面** — 网页查询提供 Graphite 和 Carbon 两种主题，支持英语、中文、日语、韩语和西班牙语，并附常见问题。
 
-Go 服务使用注册局 WHOIS 和 IANA 引导的 RDAP，预置了 83 个后缀的 WHOIS 服务器映射。结果通过 SSE 实时返回，服务按 IP 限流，可选用 Redis 缓存。前端和默认配置随单个二进制文件部署。
+Go 服务使用注册局 WHOIS 和 IANA 引导的 RDAP，预置了 83 个后缀的 WHOIS 服务器映射。网页查询通过 SSE 逐项返回，按 IP 限流，可选用 Redis 缓存。前端、默认配置和 SQLite 驱动打包在一个二进制文件中。只有开启开发者 API 时才需要保存 Token 数据库。
 
 ## 快速开始
 
 ### 前置要求
 
 - Go 1.25.6+
-- （可选）Node.js 18+，用于刷新注册商价格参考数据
+- （可选）Node.js 18+，用于运行前端测试或刷新注册商价格参考数据
 - （可选）Redis，用于缓存
 
 ### 本地运行
@@ -29,7 +33,7 @@ Go 服务使用注册局 WHOIS 和 IANA 引导的 RDAP，预置了 83 个后缀�
 go run .
 ```
 
-服务默认启动在 `http://localhost:3300`。
+打开[本机首页](http://localhost:3300/zh/) 或 [API 示例页](http://localhost:3300/api.html)。默认端口为 `3300`。程序直接读取进程环境变量，`go run .` 不会自动载入 `.env`。
 
 ### 构建
 
@@ -38,7 +42,7 @@ go build -o dmcheck .
 ./dmcheck
 ```
 
-### 本地查询测试
+### 本地测试
 
 ```bash
 go test -race ./...
@@ -50,7 +54,48 @@ go test -run '^$' -bench '^BenchmarkSearch$' -benchtime=1x .
 
 网页向 `/api/search` 发送 `mode=summary` 开启轻量查询。可选参数 `priority=net` 只会优先调度本批已有的后缀。JSON 保持请求顺序，SSE 每个域名返回一次，正常结束时发送 `done` 事件。不传 `mode` 时沿用完整查询。
 
+### 网页查询限制
+
+- 每批最多 100 个去重后的后缀，包含输入框里明确指定的后缀。每批同时查询最多 16 项。网页搜索和详情查询各有 60 秒时限，流式查询中断时可以重试未完成的部分。
+- 同一进程最多同时处理 4 个搜索、8 个详情和 8 个即时预览请求。三类请求分别计数。并发已满时返回 503，单个 IP 触发限流时返回 429，均附带 `Retry-After`。预览没有结果或暂时不可用时，页面照常接受手动查询。
+- 每个进程独立记录最多 4,096 个访客 IP，记录已满时新增访客暂时共享额度。反向代理应覆盖客户端传入的 `X-Real-IP` 和 `X-Forwarded-For`，并限制对应用端口的直接访问。WHOIS 和 RDAP 单次响应超过 1 MiB 时丢弃，避免使用截断的数据。
+
 ## 配置
+
+### 可选的即时查询
+
+`INSTANT_TLDS` 留空时隐藏开关并关闭预查接口。确认来源允许后，按完整后缀配置，例如 `com,co.uk`。用户需主动开启。模式改变后，之前的同意不会自动生效。
+
+- **仅本页**　设置 `REDIS_ADDR=` 并保持 `INSTANT_LIVE=false`。输入时只复用当前页面近期结果，不发域名请求。
+- **仅缓存**　连接 Redis 并保持 `INSTANT_LIVE=false`。前端可用同源 JSON 请求 `POST /api/preview`，仅查本站已有缓存。没有命中则等待用户提交。
+- **实时预查**　仅在来源允许时设置 `INSTANT_LIVE=true`。页面同时明确请求实时预查时，每批可外查一个未命中的域名。无重试或注册商转查。外查冷却期间仍可读缓存。已配置的 Redis 不可达时暂停服务端预查，后续读取成功自动恢复，即使启动时 Redis 尚未就绪也不用重启。无 Redis 的部署请设 `REDIS_ADDR=`。
+
+合法关键词至少 3 个字符、停顿 350 毫秒后，预查已选前 3 个后缀中获准的项目。输入完整域名时只预查该域名。回车在原表补齐结果。只有 10 秒内核验的已注册或保留状态可直接沿用。可能可注册的名称仍走手动查询流程，受可注册缓存配置影响。未提交名称不写入服务端共享缓存。请避免在代理和应用日志中记录名称、请求体或密钥。
+
+每批预查限时 2.5 秒。每个 IP 每秒补充 1 次预查请求、每分钟补充 18 个外查域名，突发上限分别为 2 次和 6 个。进程同时只允许 1 个实时预查，每秒补充 1 个外查额度，突发上限 6 个。未确定状态时暂停外查 5 秒，来源明确限制时暂停 30 秒。手动查询优先。
+
+### 自部署批量 API
+
+**API 默认关闭。** 网页搜索、详情和即时查询不需要开发者 Token。站点始终提供 `/api.html` 和 [OpenAPI 说明](static/openapi.json)。示例页只在浏览器里模拟结果，不发送域名，也不接收真实密钥。
+
+**站长**　设置 `API_ENABLED=true`、管理员密钥摘要 `API_ADMIN_KEY_SHA256` 和允许查询的后缀 `API_TLDS`，重启后在 `/admin/tokens` 发放或撤销 Token。可选的 `API_CONTACT` 会在示例页显示联系入口。关闭时管理页和 `POST /api/v1/check` 均返回 404。首次开启、密钥生成、持久化和旧版迁移见[站长指南](docs/api.zh-CN.md)。
+
+**调用方**　私下联系签发站点的站长，取得 Token、站点地址和可查后缀。将 Token 保存在自己的服务端。以下 Bash 示例使用已开启 API 且允许 `com,net` 的本机实例。先单独执行 `IFS= read -rs DMCHECK_API_KEY`，粘贴 Token 并回车。远程调用请改用签发站点的 HTTPS 地址。
+
+```bash
+DMCHECK_BASE_URL=http://localhost:3300
+printf 'Authorization: Bearer %s\n' "$DMCHECK_API_KEY" | \
+  curl -i "$DMCHECK_BASE_URL/api/v1/check" -H @- \
+    -H 'Content-Type: application/json' \
+    --data-raw '{"domains":["example.com","example.net"]}'
+unset DMCHECK_API_KEY
+```
+
+- 每批最多 20 个完整域名，请求体最多 8 KiB。结果按输入顺序返回，`index` 从 0 开始。确定状态附带 `checked_at`。即使 HTTP 返回 200，也要逐项检查 `unknown` 和 `error`。接口不返回报价或原始记录，不读写网页结果缓存。
+- 每个 Token 默认每分钟补充 30 次请求和 60 个域名，突发容量为 3 次请求和一批域名。同批去重，只有实际启动的查询才消耗域名额度。站点保留并发和上游过载保护。
+- 缺少、无效或已撤销的 Token 返回 401。单个 Token 触发限流返回 429。服务繁忙、上游暂停或存储暂不可用时返回 503。遇到 429 或 503，请按 `Retry-After` 指定的秒数等待。
+
+**旧版升级**　`API_ANONYMOUS` 和 `API_TOKEN_SHA256` 已停用。请按[迁移步骤](docs/api.zh-CN.md#5-保留记录与升级)为原调用者重新发放 Token。
 
 ### 配置文件
 
@@ -89,7 +134,7 @@ node scripts/update-registrar-prices.mjs --dry-run
 
 ### 环境变量
 
-所有运行时环境变量都在 `config.go` 中统一读取，并保存到全局 `AppConfig`。其他模块应从 `AppConfig` 读取配置，不要直接调用 `os.Getenv`。
+可参考[配置示例](deploy/dmcheck.env.example)。`RATE_LIMIT` 和 `RATE_BURST` 用于网页搜索和详情。即时查询和开发者 API 各自独立计量。
 
 使用 systemd 部署时，建议把覆盖项集中放在服务器侧文件 `/opt/dmcheck/dmcheck.env` 里。仓库提供的 `deploy/dmcheck.service` 会通过 `EnvironmentFile` 加载它。这个文件不会提交到仓库，也不会被 GitHub Actions 自动部署；请在服务器上创建一次，或把本地私有副本安全复制过去。
 
@@ -97,15 +142,24 @@ node scripts/update-registrar-prices.mjs --dry-run
 | ---- | ------ | ---- |
 | `PORT` | `3300` | HTTP 服务端口 |
 | `REDIS_ADDR` | `localhost:6379` | Redis 地址；设为空可禁用 Redis |
-| `RATE_LIMIT` | `2` | 每个 IP 每秒允许的请求数 |
-| `RATE_BURST` | `5` | 限流器突发容量 |
+| `RATE_LIMIT` | `2` | 网页搜索和详情共用的每 IP 每秒请求补充量 |
+| `RATE_BURST` | `5` | 网页搜索和详情共用的每 IP 请求突发容量 |
+| `INSTANT_TLDS` | （空） | 允许用户开启预查的完整后缀列表，用英文逗号分隔 |
+| `INSTANT_LIVE` | `false` | 允许双重开启后预查一个未命中的域名 |
+| `API_ENABLED` | `false` | 启用站长管理页和需要 Token 的开发者 API |
+| `API_ADMIN_KEY_SHA256` | （空） | 管理员密钥的 SHA-256 摘要，64 个十六进制字符 |
+| `API_TLDS` | （空） | 独立的开发者 API 后缀允许列表，逗号分隔 |
+| `API_CONTACT` | （空） | API 开放时展示的公开联系方式，支持 `mailto:` 和 `https://` |
+| `API_DB_PATH` | `data/dmcheck-tokens.sqlite` | 私有 SQLite 文件，可用相对工作目录的路径或绝对路径 |
+| `API_MAX_BATCH` | `20` | 原始输入数量上限及单个 Token 的域名突发容量，1–20 |
+| `API_DOMAINS_PER_MINUTE` | `60` | 单个 Token 每分钟补充的域名额度，1–60 |
 | `AVAILABLE_CACHE_TTL` | `0` | 可注册域名结果缓存时间；`0` 表示禁用可注册结果缓存 |
 | `REGISTERED_CACHE_TTL` | `2160h` | 已注册/保留域名的最大缓存时间；到期前会刷新已注册域名 |
 | `CACHE_TTL` | （空） | `AVAILABLE_CACHE_TTL` 的旧版别名 |
 | `REGISTRAR_PRICES_ENABLED` | `false` | 从 `config/registrar-prices.json` 启用注册商跳转和价格比价 |
 | `GA_ID` | （空） | Google Analytics Measurement ID；留空表示禁用 |
 | `SITE_URL` | `https://dmcheck.app` | 用于渲染 SEO metadata 的 canonical 站点地址 |
-| `APP_VERSION` | 构建信息 | 可选固定版本号，展示在 UI 中；留空时使用构建/git metadata |
+| `APP_VERSION` | 构建信息 | 可选固定版本号，写入 `app-version` 元数据；留空时使用构建/git metadata |
 
 ## 项目结构
 
@@ -114,8 +168,16 @@ node scripts/update-registrar-prices.mjs --dry-run
 ├── lookup.go            # 查询调度、请求合并和取消
 ├── whois.go             # WHOIS 查询与解析
 ├── rdap.go              # RDAP 引导和查询
-├── handlers.go          # HTTP handlers（搜索、WHOIS API）
-├── ratelimit.go         # 基于 IP 的限流器
+├── handlers.go          # 网页搜索与域名详情
+├── preview.go           # 即时查询与上游冷却
+├── ratelimit.go         # 网页 IP 限流和并发保护
+├── developer_api.go     # 批量查询 API
+├── developer_limits.go  # 独立 Token 额度和过载保护
+├── admin_routes.go      # 管理页路由与联系入口
+├── token_admin.go       # 站长会话、签发与撤销
+├── token_store.go       # SQLite 持久化
+├── adminui/             # 站长管理页
+├── docs/                # 中英文 API 站长指南
 ├── config.go            # 配置和环境变量加载
 ├── config/
 │   ├── whois-servers.json
@@ -126,6 +188,9 @@ node scripts/update-registrar-prices.mjs --dry-run
 ├── static/
 │   ├── index.html       # 主页面
 │   ├── app.js           # 前端逻辑 + i18n
+│   ├── api.html         # 离线 API 示例
+│   ├── openapi.json     # 开发者接口说明
+│   ├── faq.html         # 常见问题
 │   ├── style.css
 │   ├── lang/            # 翻译文件
 │   │   ├── en.json
@@ -149,18 +214,27 @@ node scripts/update-registrar-prices.mjs --dry-run
 
 ### 2. 首次服务器初始化
 
+以下示例使用 `deployer` 服务用户。仅首次安装时复制环境变量模板。升级时保留原有环境变量和 `data/` 目录，避免覆盖站长配置或丢失 Token 记录。
+
 ```bash
-# 创建应用目录和服务器侧环境变量文件
+# 在 VPS 上运行，当前目录应包含仓库提供的 deploy/ 模板
 sudo mkdir -p /opt/dmcheck
 sudo chown deployer:deployer /opt/dmcheck
-sudo install -m 0644 deploy/dmcheck.env.example /opt/dmcheck/dmcheck.env
-sudo chown deployer:deployer /opt/dmcheck/dmcheck.env
+if ! sudo test -e /opt/dmcheck/dmcheck.env; then
+  sudo install -o deployer -g deployer -m 0600 deploy/dmcheck.env.example /opt/dmcheck/dmcheck.env
+fi
+```
 
-# 本地构建并上传，或交给 GitHub Actions
+在开发机的仓库根目录构建并上传。以下命令适用于 Linux amd64 服务器，使用自动部署时可跳过。
+
+```bash
 CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -ldflags="-s -w" -o dmcheck .
-scp dmcheck your-user@your-vps:/opt/dmcheck/
+scp dmcheck deployer@your-vps:/opt/dmcheck/
+```
 
-# 安装 systemd 服务
+回到 VPS 安装并启动 systemd 服务。
+
+```bash
 sudo cp deploy/dmcheck.service /etc/systemd/system/dmcheck.service
 sudo systemctl daemon-reload
 sudo systemctl enable dmcheck
@@ -168,6 +242,8 @@ sudo systemctl start dmcheck
 ```
 
 ### 3. Nginx + HTTPS
+
+将 [Nginx 模板](deploy/dmcheck.nginx) 和命令中的 `dmcheck.app` 换成自己的域名，同步设置 `SITE_URL`。模板包含 `www` 跳转，使用时请确保两个域名都指向服务器并由证书覆盖。站长远程登录需要 HTTPS 和同机回环代理，详见[站长指南](docs/api.zh-CN.md)。
 
 ```bash
 # 复制 HTTP-only 配置并启用
@@ -177,16 +253,16 @@ sudo nginx -t && sudo systemctl reload nginx
 
 # 签发证书，certbot 会自动向 Nginx 写入 SSL 配置
 sudo apt install certbot python3-certbot-nginx
-sudo certbot --nginx -d dmcheck.app
+sudo certbot --nginx -d dmcheck.app -d www.dmcheck.app
 ```
 
-Certbot 会修改 Nginx 配置，添加 SSL 监听、HTTP→HTTPS 跳转，并配置自动续期。
+检查两个域名的 HTTPS 访问及 `www` 跳转。确认代理转发原始主机、协议和客户端 IP，再开放站长管理页。
 
 ### 4. GitHub Actions 自动部署
 
-`main` 是默认分支。每次推送到 `publish` 时，`.github/workflows/deploy.yml` 会自动构建并部署。站点页脚和 `app-version` 元数据会显示正在运行的构建版本。
+`main` 是默认分支。每次推送到 `publish` 时，`.github/workflows/deploy.yml` 会自动构建并部署。首页的 `app-version` 元数据记录当前构建版本。
 
-在 GitHub 仓库中添加以下 secrets（Settings → Secrets → Actions）：
+在 GitHub 仓库的 Settings → Secrets → Actions 中配置部署凭证。
 
 | Secret | Value |
 | ------ | ----- |
@@ -195,11 +271,11 @@ Certbot 会修改 Nginx 配置，添加 SSL 监听、HTTP→HTTPS 跳转，并�
 | `VPS_USER` | `deployer` |
 | `VPS_SSH_KEY` | SSH 私钥 |
 
-流程：`git push origin publish` → GitHub Actions 构建 `linux/amd64` 二进制 → `scp` 到 VPS → `systemctl restart dmcheck`。该 workflow 只部署二进制，不会上传或覆盖 `/opt/dmcheck/dmcheck.env`。
+[发布工作流](.github/workflows/deploy.yml)只上传 `linux/amd64` 二进制并重启服务。`/opt/dmcheck/dmcheck.env` 和默认数据库 `/opt/dmcheck/data/dmcheck-tokens.sqlite` 均由站长在服务器上管理。重启后站长需重新验证，原有 Token 和撤销记录随数据库保留。
 
 ### 5. VPS 环境变量
 
-编辑 systemd 加载的环境变量文件。这是服务器侧持久文件，不是提交到仓库的文件：
+将示例中的 `SITE_URL` 换成自己的站点地址。以下示例不启用 API。如需开放 API，请按[站长指南](docs/api.zh-CN.md)在同一文件中加入 API 设置。
 
 ```bash
 sudo nano /opt/dmcheck/dmcheck.env
@@ -210,13 +286,13 @@ RATE_LIMIT=5
 RATE_BURST=10
 REGISTERED_CACHE_TTL=2160h
 REGISTRAR_PRICES_ENABLED=true
-GA_ID=G-XXXXXXXXXX
-SITE_URL=https://dmcheck.app
+GA_ID=
+SITE_URL=https://example.org
 # 留空时使用构建/git 生成的版本号。
 APP_VERSION=
 ```
 
-然后执行：
+保存文件后重启服务。
 
 ```bash
 sudo systemctl daemon-reload

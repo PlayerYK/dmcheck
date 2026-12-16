@@ -28,7 +28,7 @@
     <link rel="icon" type="image/png" sizes="16x16" href="/favicon-16x16.png">
     <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png">
     <link rel="manifest" href="/site.webmanifest">
-    <link rel="stylesheet" href="/style.css?v=29">
+    <link rel="stylesheet" href="/style.css?v=34">
     <script type="application/ld+json">
     {
       "@context": "https://schema.org",
@@ -64,7 +64,6 @@
                 <img src="/dmcheck-logo.png" alt="dmcheck" class="brand-logo">
                 <span class="brand-mark">
                     <span class="brand-name">dmcheck</span>
-                    <span class="brand-sub">domain availability</span>
                 </span>
             </a>
             <div class="top-actions" aria-label="Toolbar">
@@ -91,20 +90,31 @@
 
         <section class="intro-line" aria-labelledby="pageTitle">
             <h1 id="pageTitle" data-i18n="heroTitle">Domain availability checker</h1>
-            <p class="lead" data-i18n="heroSubtitle">Enter a keyword. Scan the results.</p>
+            <div id="instantSettings" class="instant-settings" data-tlds="{{INSTANT_TLDS}}" data-mode="{{INSTANT_MODE}}" hidden>
+                <label class="instant-label" for="instantToggle">
+                    <input id="instantToggle" type="checkbox" role="switch" autocomplete="off" aria-describedby="instantNotice" aria-controls="resultsSection">
+                    <span data-i18n="instantLabel">Instant checks</span>
+                </label>
+                <button id="instantInfo" class="instant-info" type="button" aria-label="How instant checks work" data-i18n-aria-label="instantInfo" aria-expanded="false" aria-controls="instantNotice" hidden>
+                    <svg width="17" height="17" viewBox="0 0 20 20" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round">
+                        <circle cx="10" cy="10" r="8"/><path d="M10 9v5M10 6v.25"/>
+                    </svg>
+                </button>
+            </div>
+            <p id="instantNotice" class="instant-notice" hidden></p>
         </section>
 
         <section class="query-band" aria-label="Search">
-            <form id="searchForm" class="query-form" autocomplete="off">
+            <form id="searchForm" class="query-form" data-max-tlds="{{MAX_SEARCH_TLDS}}" autocomplete="off">
                 <div class="query-input-wrap">
-                    <input type="text" id="keyword" class="query-input" data-i18n-placeholder="searchPlaceholder" placeholder="Enter keyword to check domains" spellcheck="false" aria-describedby="formError queryPreview" autofocus>
-                    <div class="suffix-preview" id="suffixPreview" aria-label="TLD settings">
-                        <span class="suffix-chip" id="suffixOne">.com</span>
-                        <span class="suffix-chip" id="suffixTwo">.ai</span>
-                        <span class="suffix-chip" id="suffixThree">.io</span>
-                        <span class="suffix-more" id="suffixMore">+12</span>
-                        <button class="suffix-edit" type="button" data-tld-toggle aria-expanded="false" data-i18n="tldToggle">Edit TLDs</button>
-                    </div>
+                    <input type="text" id="keyword" class="query-input" data-i18n-placeholder="searchPlaceholder" placeholder="Name or domain" spellcheck="false" aria-labelledby="pageTitle" aria-describedby="formError queryPreview" autofocus>
+                    <button id="tldToggle" class="tld-toggle" type="button" aria-controls="tldEditor" aria-expanded="false">
+                        <span id="tldAction" data-i18n="tldToggle">Edit TLDs</span>
+                        <span id="tldSummary"></span>
+                        <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+                            <path d="m4 6 4 4 4-4"/>
+                        </svg>
+                    </button>
                 </div>
                 <button type="submit" id="searchBtn" class="search-button">
                     <span class="btn-text" data-i18n="searchBtn">Check</span>
@@ -113,16 +123,8 @@
                 <p id="queryPreview" class="query-preview" hidden></p>
             </form>
             <p id="formError" class="form-error" role="alert" hidden></p>
-            <div class="query-meta">
-                <div class="meta-cluster">
-                    <span id="tldSummary"></span>
-                    <span class="dot"></span>
-                    <span class="meta-hint" data-i18n="metaHint">Available first after complete</span>
-                    <button id="tldToggle" class="text-button mobile-tld-toggle" type="button" data-tld-toggle aria-expanded="false" data-i18n="tldToggle">Edit TLDs</button>
-                </div>
-            </div>
             <div id="tldEditor" class="tld-panel" hidden>
-                <textarea id="tldTextarea" class="tld-box" spellcheck="false" aria-label="TLD Settings"></textarea>
+                <textarea id="tldTextarea" class="tld-box" spellcheck="false" aria-label="Edit TLDs" data-i18n-aria-label="tldToggle"></textarea>
                 <div class="tld-inspector" aria-label="TLD inspector">
                     <div class="inspector-stat"><span data-i18n="tldLines">Lines</span><strong id="lineCount">0</strong></div>
                     <div class="inspector-stat"><span data-i18n="tldUnique">Unique</span><strong id="uniqueCount">0</strong></div>
@@ -133,8 +135,6 @@
             </div>
         </section>
 
-        <p class="seo-lead" data-i18n="seoLead">Search 1,000+ domain extensions, including .com, .ai, .io and multi-part suffixes such as .co.uk and .com.au. Enter one keyword to check multiple extensions at once. Free, no signup, with WHOIS and RDAP results shown as they arrive.</p>
-
         <div id="errorSection" class="error-section" hidden>
             <p class="error-msg" id="errorMsg" role="alert"></p>
             <button type="button" id="retrySearch" data-i18n="retrySearch">Retry</button>
@@ -143,36 +143,26 @@
         <section id="resultsSection" class="workspace" hidden>
             <div class="ledger" aria-label="Domain results">
                 <div class="ledger-toolbar">
-                    <div class="ledger-title">
-                        <strong id="ledgerTitle">dmcheck</strong>
-                        <span class="ledger-brand">dmcheck.app</span>
-                        <span id="statsLine" aria-live="polite"></span>
+                    <div class="ledger-title" role="status" aria-atomic="true">
+                        <strong id="ledgerTitle" hidden></strong>
+                        <span id="progressText"></span>
+                        <span id="progressCount"></span>
+                        <span id="statsLine"></span>
                     </div>
-                    <div class="ledger-actions">
-                        <button type="button" id="snapshotButton" class="snapshot-button" data-i18n="snapshotBtn" data-i18n-aria-label="snapshotLabel" disabled>Result image</button>
-                        <div class="progress-shell" aria-label="Progress">
-                            <div class="progress-label">
-                                <span id="progressText"></span>
-                                <span id="progressCount"></span>
-                            </div>
-                            <div class="progress-track"><div class="progress-fill" id="progressFill"></div></div>
-                        </div>
-                    </div>
-                </div>
-                <div class="ledger-head" aria-hidden="true">
-                    <span data-i18n="resultHeaderDomain">Domain</span>
-                    <span data-i18n="resultHeaderResult">Result</span>
+                    <button type="button" id="snapshotButton" class="snapshot-button" data-i18n="snapshotBtn" data-i18n-aria-label="snapshotLabel" disabled hidden>Result image</button>
+                    <div id="progressTrack" class="progress-track" aria-hidden="true" hidden><div class="progress-fill" id="progressFill"></div></div>
                 </div>
                 <div id="resultsList"></div>
             </div>
         </section>
 
+        <p class="seo-lead" data-i18n="seoLead">Check domain availability for free across 1,000+ extensions, including .com, .ai, .io and .co.uk. Search multiple domains at once with WHOIS and RDAP. No account required.</p>
+
         <footer class="help-footer" aria-label="Help">
             <a href="{{FAQ_URL}}" data-i18n="footerFaq">FAQ</a>
-            <a href="https://github.com/PlayerYK/dmcheck" target="_blank" rel="noopener noreferrer" aria-label="View source on GitHub" data-i18n-aria-label="githubLabel">GitHub</a>
+            <a href="/api.html" data-i18n="footerAPI">API playground</a>
             <a href="/privacy.html" data-i18n="footerPrivacyShort">Privacy</a>
             <a href="/tos.html" data-i18n="footerTermsShort">Terms</a>
-            <span class="app-version" title="App version">{{APP_VERSION}}</span>
         </footer>
     </main>
 
@@ -208,6 +198,6 @@
         </div>
     </section>
 
-    <script src="/app.js?v=32"></script>
+    <script src="/app.js?v=37"></script>
 </body>
 </html>

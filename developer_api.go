@@ -1,0 +1,331 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"database/sql"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"io"
+	"mime"
+	"net/http"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+)
+
+const (
+	developerAPIPath      = "/api/v1/check"
+	developerMaxBatch     = 20
+	developerMaxPerMin    = 60
+	developerBatchTimeout = 8 * time.Second
+)
+
+type developerAPIConfig struct {
+	TLDs             []string
+	Enabled          bool
+	AdminKeySHA256   string
+	Contact          string
+	DBPath           string
+	DomainsPerMinute int
+	MaxBatch         int
+}
+
+func (cfg developerAPIConfig) enabled() bool {
+	if !cfg.Enabled || len(cfg.TLDs) == 0 || cfg.MaxBatch < 0 || cfg.MaxBatch > developerMaxBatch ||
+		cfg.DomainsPerMinute < 0 || cfg.DomainsPerMinute > developerMaxPerMin {
+		return false
+	}
+	for _, suffix := range cfg.TLDs {
+		if !isValidDomainSuffix(suffix) {
+			return false
+		}
+	}
+	if len(cfg.AdminKeySHA256) != sha256.Size*2 {
+		return false
+	}
+	_, err := hex.DecodeString(cfg.AdminKeySHA256)
+	return err == nil
+}
+
+func developerBearer(req *http.Request) string {
+	values := req.Header.Values("Authorization")
+	if len(values) != 1 {
+		return ""
+	}
+	scheme, token, _ := strings.Cut(values[0], " ")
+	if !strings.EqualFold(scheme, "Bearer") || strings.ContainsAny(token, " \t,\r\n") {
+		return ""
+	}
+	return token
+}
+
+type developerResult struct {
+	Index     int    `json:"index"`
+	Domain    string `json:"domain"`
+	Status    string `json:"status"`
+	CheckedAt string `json:"checked_at,omitempty"`
+	Error     string `json:"error,omitempty"`
+}
+
+// Accept exactly one "domains" key. A second key (including a duplicate)
+// must not replace a previously validated batch. A JSON null is not a name.
+func developerInput(body []byte, limit int) []*string {
+	dec := json.NewDecoder(bytes.NewReader(body))
+	open, _ := dec.Token()
+	key, _ := dec.Token()
+	var names []*string
+	if open != json.Delim('{') || key != "domains" || dec.Decode(&names) != nil ||
+		len(names) == 0 || len(names) > limit || slices.Contains(names, nil) {
+		return nil
+	}
+	end, err := dec.Token()
+	if err != nil || end != json.Delim('}') || dec.Decode(new(any)) != io.EOF {
+		return nil
+	}
+	return names
+}
+
+func developerRows(names []*string, allowed []string) ([]developerResult, []int, map[int]int) {
+	rows := make([]developerResult, len(names))
+	first := make(map[string]int)
+	duplicates := make(map[int]int)
+	var work []int
+	for i, name := range names {
+		domain := strings.TrimSuffix(strings.TrimSpace(*name), ".")
+		rows[i] = developerResult{Index: i, Domain: domain, Status: "unknown"}
+		// Validate ASCII before case folding to avoid mapping a Unicode
+		// label (e.g. a Kelvin sign) to an unrelated ASCII name.
+		if !isValidDomainName(domain) {
+			rows[i].Error = "invalid_domain"
+			continue
+		}
+		domain = strings.ToLower(domain)
+		rows[i].Domain = domain
+		_, suffix, _ := strings.Cut(domain, ".")
+		if !slices.Contains(allowed, suffix) {
+			rows[i].Error = "unsupported_suffix"
+			continue
+		}
+		if original, ok := first[domain]; ok {
+			duplicates[i] = original
+			continue
+		}
+		first[domain] = i
+		work = append(work, i)
+	}
+	return rows, work, duplicates
+}
+
+type developerCredentials interface {
+	authenticate(context.Context, string) (int64, error)
+	touch(context.Context, int64) error
+}
+
+func (r *domainResolver) handleDeveloperAPI(cfg developerAPIConfig, store *tokenStore) http.HandlerFunc {
+	if store == nil {
+		return http.NotFound
+	}
+	return r.developerHandler(cfg, store)
+}
+
+func developerReject(w http.ResponseWriter, status, retry int) {
+	switch status {
+	case http.StatusUnauthorized:
+		w.Header().Set("WWW-Authenticate", "Bearer")
+		writeError(w, status, "unauthorized")
+	case http.StatusTooManyRequests:
+		w.Header().Set("Retry-After", strconv.Itoa(retry))
+		writeError(w, status, "rate_limited")
+	default:
+		w.Header().Set("Retry-After", strconv.Itoa(retry))
+		writeError(w, http.StatusServiceUnavailable, "busy")
+	}
+}
+
+func (r *domainResolver) developerHandler(cfg developerAPIConfig, store developerCredentials) http.HandlerFunc {
+	if !cfg.enabled() {
+		return http.NotFound
+	}
+	if cfg.MaxBatch == 0 {
+		cfg.MaxBatch = developerMaxBatch
+	}
+	if cfg.DomainsPerMinute == 0 {
+		cfg.DomainsPerMinute = developerMaxPerMin
+	}
+	limits := &developerLimits{budgets: make(map[int64]*developerBudget)}
+	check := func(ctx context.Context, id int64, budget *developerBudget, rows []developerResult, work []int) (int, int) {
+		var batch *developerBatch
+		if len(work) > 0 {
+			var status, retry int
+			batch, status, retry = limits.admit(budget, len(work), r.manualBusy())
+			if batch == nil {
+				return status, retry
+			}
+			defer batch.finish()
+		}
+		// This conditional write rechecks revocation after reading the body.
+		// Malformed, throttled or refused requests never update last use.
+		if err := store.touch(ctx, id); errors.Is(err, sql.ErrNoRows) {
+			return http.StatusUnauthorized, 0
+		} else if err != nil {
+			return http.StatusServiceUnavailable, 5
+		}
+		if batch != nil {
+			ctx, cancel := context.WithTimeout(ctx, developerBatchTimeout)
+			defer cancel()
+			r.runDeveloperBatch(ctx, batch, rows, work)
+		}
+		return http.StatusOK, 0
+	}
+
+	// Bound HTTP and database work even for invalid credentials. Slow
+	// uploads and writes never hold a registry batch slot.
+	return limitConcurrent(32, http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		w.Header().Set("Cache-Control", "no-store")
+		if req.Method != http.MethodPost {
+			w.Header().Set("Allow", "POST")
+			writeError(w, http.StatusMethodNotAllowed, "method_not_allowed")
+			return
+		}
+		secret := developerBearer(req)
+		if secret == "" {
+			developerReject(w, http.StatusUnauthorized, 0)
+			return
+		}
+		id, err := store.authenticate(req.Context(), secret)
+		if err != nil {
+			developerReject(w, http.StatusServiceUnavailable, 5)
+			return
+		}
+		if id <= 0 {
+			developerReject(w, http.StatusUnauthorized, 0)
+			return
+		}
+		budget := limits.request(id, cfg)
+		if budget == nil {
+			developerReject(w, http.StatusTooManyRequests, 2)
+			return
+		}
+		defer limits.finishRequest(budget)
+		if media, _, _ := mime.ParseMediaType(req.Header.Get("Content-Type")); media != "application/json" {
+			writeError(w, http.StatusUnsupportedMediaType, "unsupported_media_type")
+			return
+		}
+		body, err := io.ReadAll(http.MaxBytesReader(w, req.Body, 8192))
+		var tooLarge *http.MaxBytesError
+		if errors.As(err, &tooLarge) {
+			writeError(w, http.StatusRequestEntityTooLarge, "payload_too_large")
+			return
+		}
+		names := developerInput(body, cfg.MaxBatch)
+		if err != nil || names == nil {
+			writeError(w, http.StatusBadRequest, "invalid_request")
+			return
+		}
+		rows, work, duplicates := developerRows(names, cfg.TLDs)
+		if status, retry := check(req.Context(), id, budget, rows, work); status != http.StatusOK {
+			developerReject(w, status, retry)
+			return
+		}
+		for i, first := range duplicates {
+			rows[i] = rows[first]
+			rows[i].Index = i
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"results": rows})
+	})).ServeHTTP
+}
+
+func (r *domainResolver) manualBusy() bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return len(r.pending) > 0
+}
+
+// Each batch has at most two checks, one per WHOIS host and one RDAP
+// lane. Four API batches still leave a fifth RDAP slot for manual work.
+// Each worker owns a distinct result row until it signals completion.
+func (r *domainResolver) runDeveloperBatch(ctx context.Context, batch *developerBatch, rows []developerResult, work []int) {
+	active := make(map[string]bool)
+	done := make(chan int, 2)
+	server := func(i int) string { return whoisServers[registryTLD(rows[i].Domain)] }
+	for len(work) > 0 || len(active) > 0 {
+		for len(work) > 0 && len(active) < 2 {
+			var reason string
+			switch {
+			case ctx.Err() != nil:
+				reason = "timeout"
+			case batch.limits.paused():
+				reason = "upstream_limited"
+			}
+			if reason != "" {
+				for _, i := range work {
+					rows[i].Error = reason
+				}
+				work = nil
+				break
+			}
+			pos := slices.IndexFunc(work, func(i int) bool { return !active[server(i)] })
+			if pos < 0 {
+				break
+			}
+			i := work[pos]
+			work = slices.Delete(work, pos, pos+1)
+			host := server(i)
+			active[host] = true
+			go func() {
+				r.developerCheck(ctx, batch, &rows[i], host)
+				done <- i
+			}()
+		}
+		if len(active) > 0 {
+			i := <-done
+			delete(active, server(i))
+		}
+	}
+}
+
+func (r *domainResolver) developerCheck(ctx context.Context, batch *developerBatch, row *developerResult, server string) {
+	ctx, cancel := context.WithTimeout(ctx, previewTimeout)
+	defer cancel()
+	if server != "" {
+		slot := r.queue.reserve(server, true)
+		// Queueing is free. Hold the slot through parsing so the next
+		// waiter sees a registry pause before starting its own lookup.
+		defer r.queue.release(slot)
+		select {
+		case <-slot.ready:
+		case <-ctx.Done():
+		}
+	}
+	if ctx.Err() != nil {
+		row.Error = "timeout"
+		return
+	}
+	if !batch.startLookup() {
+		row.Error = "upstream_limited"
+		return
+	}
+
+	var result DomainResult
+	if server == "" {
+		result = r.previewOne(ctx, row.Domain, nil)
+	} else if raw, err := r.whois(ctx, row.Domain, server, lookupTimeout); err == nil {
+		result = parseWhoisResponse(row.Domain, raw)
+	}
+	switch {
+	case ctx.Err() != nil:
+		row.Error = "timeout"
+	case result.upstreamLimited:
+		batch.limits.pause()
+		row.Error = "upstream_limited"
+	case result.Status == "registered" || result.Status == "reserved" || result.Status == "available":
+		row.Status = result.Status
+		row.CheckedAt = checkedNow()
+	default:
+		row.Error = "lookup_failed"
+	}
+}

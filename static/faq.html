@@ -12,7 +12,7 @@
     <link rel="icon" type="image/png" sizes="16x16" href="/favicon-16x16.png">
     <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png">
     <link rel="manifest" href="/site.webmanifest">
-    <link rel="stylesheet" href="/legal.css?v=8">
+    <link rel="stylesheet" href="/legal.css?v=9">
     <script type="application/ld+json">{{FAQ_JSONLD}}</script>
     <script>!function(){var t=localStorage.getItem('dq_theme');if(t==='carbon')document.documentElement.setAttribute('data-theme','carbon')}()</script>
 </head>
@@ -42,7 +42,7 @@
         <p data-i18n="faqPricesAnswer">Prices are reference first-year registration prices collected from registrar pricing pages. Renewal prices are shown when available. These references may exclude premium names, taxes, and checkout fees. The comparison panel shows the source and update date; the registrar confirms the final price.</p>
 
         <h2 data-i18n="faqTLDs">Which domain extensions are supported?</h2>
-        <p data-i18n="faqTLDsAnswer1">dmcheck supports queries across 1,000+ domain extensions through WHOIS and RDAP, including .com, .ai, .io and multi-part suffixes such as .co.uk and .com.au. The default list has 15 common extensions. Click &quot;Edit TLDs&quot; to enter one suffix per line; your custom list is saved in your browser. Some registries may not return a confirmed status.</p>
+        <p data-i18n="faqTLDsAnswer1">dmcheck supports queries across 1,000+ domain extensions through WHOIS and RDAP, including .com, .ai, .io and multi-part suffixes such as .co.uk and .com.au. The default list has 15 common extensions. Click “Edit TLDs” in the search field to enter one suffix per line; your custom list is saved in your browser. Some registries may not return a confirmed status.</p>
 
         <h2 data-i18n="faqSource">Where does the data come from?</h2>
         <p data-i18n="faqSourceAnswer">Domain status queries are sent to public registry WHOIS and RDAP services. Registered-domain details may include the registrar, registration and expiry dates, nameservers, status codes, and raw WHOIS data when available.</p>
@@ -54,10 +54,11 @@
         <p data-i18n="faqScreenshotAnswer">Website screenshots and favicons are optional. They load only after you click &quot;Load screenshot&quot; in a registered domain&#x27;s detail panel. The domain is then sent to screenshot.domains for the screenshot and favicon.im for the favicon.</p>
 
         <h2 data-i18n="faqPrivacy">Do you log my queries?</h2>
-        <p data-i18n="faqPrivacyAnswer">dmcheck does not store query keywords linked to user identity. Server logs are used for troubleshooting, and anonymous analytics may be used to understand traffic.</p>
+        <p data-i18n="faqPrivacyAnswer">Names are sent on submission by default. With instant checks enabled, a pause may send unfinished names to this site’s cache or, in live mode, to a registry. If a registry may receive a name, a notice always appears next to the switch. Previews are not written to the shared cache. Your preference stays in this browser. Troubleshooting logs may include submitted search URLs containing domain names.</p>
 
         <h2 data-i18n="faqAPI">Do you offer an API?</h2>
-        <p data-i18n="faqAPIAnswer">There is no public API at the moment.</p>
+        <p data-i18n="faqAPIAnswer">The batch API is off by default. If enabled, contact the site operator privately for a token. The playground only simulates requests.</p>
+        <p><a href="/api.html" data-i18n="footerAPI">API playground</a></p>
     </article>
 </body>
 </html>

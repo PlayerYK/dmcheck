@@ -1,9 +1,76 @@
 package main
 
 import (
+	"context"
+	"fmt"
+	"net/http/httptest"
+	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 )
+
+func TestWebBatchLimit(t *testing.T) {
+	suffixes := make([]string, maxSearchTLDs)
+	for i := range suffixes {
+		suffixes[i] = fmt.Sprintf("tld%d", i)
+	}
+	raw := strings.Join(suffixes, ",")
+	if list, err := searchTLDs("name", raw+",.TLD1"); err != nil || len(list) != maxSearchTLDs {
+		t.Fatalf("duplicate consumed a slot: count=%d err=%v", len(list), err)
+	}
+	original := DefaultTLDs
+	t.Cleanup(func() { DefaultTLDs = original })
+	DefaultTLDs = append(suffixes, "extra")
+	for _, input := range []string{raw + ",extra", ""} {
+		w := httptest.NewRecorder()
+		req := httptest.NewRequest("GET", "/api/search?keyword=name&stream=true&tlds="+input, nil)
+		handleSearch(nil)(w, req)
+		if w.Code != 400 || !strings.Contains(w.Body.String(), "too many TLDs") {
+			t.Fatalf("expected rejection before SSE, got %d %s", w.Code, w.Body.String())
+		}
+	}
+}
+
+func TestWebDeadlinesPreservePartialResults(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		r := localResolver(t)
+		r.rdap = func(ctx context.Context, _ string, _ time.Duration) (DomainResult, error) {
+			<-ctx.Done()
+			return DomainResult{}, ctx.Err()
+		}
+		for _, path := range []string{"/api/search?keyword=slow.app", "/api/whois/slow.app", "/api/search?keyword=slow&tlds=io,app&stream=true"} {
+			handler := r.handleSearch(nil)
+			if strings.HasPrefix(path, "/api/whois/") {
+				handler = r.handleWhois(nil)
+			}
+			start := time.Now()
+			w := httptest.NewRecorder()
+			handler(w, httptest.NewRequest("GET", path, nil))
+			synctest.Wait() // Let canceled lookup waiters detach from the shared work.
+			if time.Since(start) != webLookupTimeout || r.manualBusy() {
+				t.Fatalf("%s after %s: pending=%v", path, time.Since(start), r.manualBusy())
+			}
+			if strings.Contains(path, "stream=true") {
+				if w.Code != 200 || !strings.Contains(w.Body.String(), "slow.io") || strings.Contains(w.Body.String(), "event: done") {
+					t.Fatalf("expected interrupted output: %d %s", w.Code, w.Body.String())
+				}
+			} else if w.Code != 504 {
+				t.Fatalf("expected a timeout before the first result, got %d", w.Code)
+			}
+		}
+	})
+}
+
+func TestRegistryResponseLimit(t *testing.T) {
+	body := strings.Repeat("x", maxRegistryBytes)
+	if data, err := readRegistryResponse(strings.NewReader(body)); err != nil || len(data) != maxRegistryBytes {
+		t.Fatalf("at limit: size=%d err=%v", len(data), err)
+	}
+	if data, err := readRegistryResponse(strings.NewReader(body + "x")); err == nil || data != nil {
+		t.Fatal("oversized replies must never return partial data")
+	}
+}
 
 func TestCacheTTLPolicy(t *testing.T) {
 	oldConfig := AppConfig

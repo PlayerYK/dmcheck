@@ -17,3 +17,7 @@ Thumbs.db
 # Environment
 .env
 deploy/dmcheck.env
+
+# Local API token database, including SQLite journals
+*.sqlite
+*.sqlite-*

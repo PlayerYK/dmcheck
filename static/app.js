@@ -4,6 +4,7 @@
   const DEFAULT_TLDS = ['com','ai','io','org','net','app','dev','im','pro','one','co','me','xyz','tv','us'];
   const LS_KEY = 'dq_custom_tlds';
   const LS_THEME = 'dq_theme';
+  const LS_INSTANT = 'dq_instant';
   const SUPPORTED_LANGS = ['en', 'zh', 'ja', 'ko', 'es'];
   const THEME_CYCLE = ['graphite', 'carbon'];
   const THEME_ICONS = {
@@ -16,10 +17,13 @@
 
   const app = $('#app');
   const form = $('#searchForm');
+  const maxSearchTlds = Number(form.dataset.maxTlds);
+  const searchLabel = $('#searchBtn .btn-text');
   const input = $('#keyword');
   const queryPreview = $('#queryPreview');
   const tldToggle = $('#tldToggle');
-  const tldToggleButtons = Array.from(document.querySelectorAll('[data-tld-toggle]'));
+  const tldAction = $('#tldAction');
+  const tldSummary = $('#tldSummary');
   const tldEditor = $('#tldEditor');
   const tldTextarea = $('#tldTextarea');
   const resultsSection = $('#resultsSection');
@@ -28,6 +32,7 @@
   const ledgerTitle = $('#ledgerTitle');
   const progressText = $('#progressText');
   const progressCount = $('#progressCount');
+  const progressTrack = $('#progressTrack');
   const progressFill = $('#progressFill');
   const snapshotButton = $('#snapshotButton');
   const snapshotOverlay = $('#snapshotOverlay');
@@ -50,11 +55,20 @@
   const langSwitch = $('#langSwitch');
   const clearBtn = $('#clearBtn');
   const themeToggle = $('#themeToggle');
-  const suffixChips = [$('#suffixOne'), $('#suffixTwo'), $('#suffixThree')];
-  const suffixMore = $('#suffixMore');
   const lineCount = $('#lineCount');
   const uniqueCount = $('#uniqueCount');
   const invalidCount = $('#invalidCount');
+  const instantSettings = $('#instantSettings');
+  const instantToggle = $('#instantToggle');
+  const instantInfo = $('#instantInfo');
+  const instantNotice = $('#instantNotice');
+  const instantMode = instantSettings?.dataset?.mode || 'off';
+  const recentResults = new Map();
+  const instantTlds = new Set((instantSettings?.dataset?.tlds || '').split(',').filter(isValidTld));
+  let instantJob = null;
+  let instantTimer = null;
+  let pauseUntil = 0;
+  let composing = false;
 
   let currentSearch = null;
   let activeRow = null;
@@ -82,13 +96,13 @@
   async function loadTranslations(lang) {
     if (lang === 'en') {
       try {
-        const res = await fetch('/lang/en.json?v=32');
+        const res = await fetch('/lang/en.json?v=37');
         if (res.ok) translations = await res.json();
       } catch (_) {}
       return;
     }
     try {
-      const res = await fetch('/lang/' + lang + '.json?v=32');
+      const res = await fetch('/lang/' + lang + '.json?v=37');
       if (res.ok) translations = await res.json();
     } catch (_) {}
   }
@@ -199,27 +213,64 @@
     if (snapshotShare) snapshotShare.addEventListener('click', shareActiveSnapshot);
 
     loadTldSettings();
-    form.addEventListener('submit', e => { e.preventDefault(); doSearch(); });
-    tldToggleButtons.forEach(button => button.addEventListener('click', toggleTldEditor));
+    if (instantMode !== 'off' && instantTlds.size && typeof ReadableStream !== 'undefined' && typeof TextDecoder !== 'undefined') {
+      instantSettings.hidden = false;
+      instantNotice.textContent = T(instantMode === 'live' ? 'instantNotice' : 'instantDescription');
+      // Keep the registry disclosure visible before the visitor opts in.
+      instantInfo.hidden = instantMode === 'live';
+      instantNotice.hidden = !instantInfo.hidden;
+      if (!instantInfo.hidden) {
+        instantInfo.addEventListener('click', () => {
+          instantNotice.hidden = !instantNotice.hidden;
+          instantInfo.setAttribute('aria-expanded', String(!instantNotice.hidden));
+        });
+      }
+      // Consent to checking this page or this server does not include upstream lookups.
+      instantToggle.checked = localStorage.getItem(LS_INSTANT) === instantMode;
+      instantToggle.addEventListener('change', () => {
+        if (instantToggle.checked) localStorage.setItem(LS_INSTANT, instantMode);
+        else {
+          localStorage.removeItem(LS_INSTANT);
+          recentResults.clear();
+        }
+        scheduleInstant();
+      });
+      document.addEventListener('visibilitychange', () => { if (document.hidden) stopInstant(); });
+      window.addEventListener('pagehide', () => {
+        recentResults.clear();
+        stopInstant();
+      });
+    }
+    form.addEventListener('submit', e => { e.preventDefault(); if (!composing) doSearch(); });
+    tldToggle.addEventListener('click', toggleTldEditor);
     $('#tldReset').addEventListener('click', resetTlds);
     tldTextarea.addEventListener('input', () => {
+      stopInstant();
       saveTlds();
       updateTldUi();
+      clearFormError();
     });
-    tldTextarea.addEventListener('input', clearFormError);
     panelClose.addEventListener('click', () => closePanel(true));
     panelOverlay.addEventListener('click', closePanel);
     $('#retrySearch').addEventListener('click', () => requestMissing(currentSearch));
     input.addEventListener('input', event => {
       if (clearBtn) clearBtn.hidden = !input.value;
       clearFormError();
-      if (!event.isComposing) updateQueryPreview();
+      if (event.isComposing || composing) return stopInstant();
+      updateQueryPreview();
+      scheduleInstant();
     });
-    input.addEventListener('compositionend', updateQueryPreview);
+    input.addEventListener('compositionstart', () => { composing = true; stopInstant(); });
+    input.addEventListener('compositionend', () => {
+      composing = false;
+      updateQueryPreview();
+      scheduleInstant();
+    });
     updateQueryPreview();
     if (clearBtn) {
       clearBtn.addEventListener('click', () => {
         input.value = '';
+        stopInstant();
         clearBtn.hidden = true;
         clearFormError();
         updateQueryPreview();
@@ -232,6 +283,15 @@
         return;
       }
       if (e.key === 'Escape' && panel.classList.contains('open')) closePanel();
+      else if (e.key === 'Escape' && !composing) {
+        if (!tldEditor.hidden) {
+          setTldEditorOpen(false);
+          tldToggle.focus();
+        } else if (!instantSettings.hidden && !instantInfo.hidden && !instantNotice.hidden) {
+          instantNotice.hidden = true;
+          instantInfo.setAttribute('aria-expanded', 'false');
+        } else stopInstant();
+      }
     });
   }
 
@@ -262,6 +322,7 @@
   }
 
   function resetTlds() {
+    stopInstant();
     tldTextarea.value = DEFAULT_TLDS.join('\n');
     localStorage.removeItem(LS_KEY);
     autoResize(tldTextarea);
@@ -273,17 +334,16 @@
     return lines.length > 0 ? [...new Set(lines)] : DEFAULT_TLDS;
   }
 
-  function toggleTldEditor() {
+  function toggleTldEditor(event) {
     setTldEditorOpen(tldEditor.hidden);
+    if (!tldEditor.hidden && event.detail === 0) tldTextarea.focus();
   }
 
   function setTldEditorOpen(open) {
     tldEditor.hidden = !open;
     tldEditor.classList.toggle('open', open);
-    tldToggleButtons.forEach(button => {
-      button.setAttribute('aria-expanded', String(open));
-      button.textContent = open ? T('tldToggleHide') : T('tldToggle');
-    });
+    tldToggle.setAttribute('aria-expanded', String(open));
+    tldAction.textContent = T(open ? 'tldToggleHide' : 'tldToggle');
     if (open) {
       autoResize(tldTextarea);
       tldEditor.style.maxHeight = tldEditor.scrollHeight + 'px';
@@ -294,8 +354,7 @@
 
   function getTldStats() {
     const rawLines = tldTextarea.value.split(/\n/).map(s => s.trim()).filter(Boolean);
-    const normalized = rawLines.map(s => s.replace(/^\./, '').toLowerCase()).filter(Boolean);
-    const unique = [...new Set(normalized)];
+    const unique = getTlds();
     const invalid = unique.filter(tld => !isValidTld(tld)).length;
     return { rawLines, unique, invalid };
   }
@@ -306,17 +365,8 @@
     if (lineCount) lineCount.textContent = String(stats.rawLines.length || DEFAULT_TLDS.length);
     if (uniqueCount) uniqueCount.textContent = String(tlds.length);
     if (invalidCount) invalidCount.textContent = String(stats.invalid);
-    suffixChips.forEach((chip, index) => {
-      if (!chip) return;
-      chip.hidden = !tlds[index];
-      if (tlds[index]) chip.textContent = '.' + tlds[index];
-    });
-    if (suffixMore) {
-      suffixMore.hidden = tlds.length <= 3;
-      suffixMore.textContent = tlds.length > 3 ? '+' + (tlds.length - 3) : '';
-    }
-    const summary = $('#tldSummary');
-    if (summary) summary.textContent = T('selectedTlds').replace('{n}', tlds.length);
+    tldSummary.textContent = '(' + tlds.length + ')';
+    tldToggle.title = T(tlds.length === 1 ? 'oneTld' : 'selectedTlds').replace('{n}', tlds.length);
     if (!tldEditor.hidden) {
       autoResize(tldTextarea);
       tldEditor.style.maxHeight = tldEditor.scrollHeight + 'px';
@@ -368,13 +418,17 @@
     }
   }
 
-  function validateSearch(keyword, tlds) {
+  function validateSearch(keyword, tlds, count = tlds.length) {
     if (!keyword) {
       return { message: T('errorEmptyKeyword'), target: input };
     }
 
     if (!isValidLabel(keyword)) {
       return { message: T('errorInvalidKeyword'), target: input };
+    }
+
+    if (count > maxSearchTlds) {
+      return { message: T('errorTldLimit').replace('{max}', maxSearchTlds), target: tldTextarea };
     }
 
     for (var i = 0; i < tlds.length; i++) {
@@ -404,11 +458,179 @@
     tldTextarea.removeAttribute('aria-invalid');
   }
 
+  // Only the currently visible preview may paint the ledger. A submitted
+  // search owns its rows even when detached, so its stream can finish safely.
+  function previewVisible() {
+    return !!instantJob?.rows.size;
+  }
+
+  function updateLedgerTitle() {
+    if (!currentSearch || previewVisible()) return;
+    const {keyword, suffix} = parseSearchInput(input.value);
+    const previous = keyword.toLowerCase() !== currentSearch.keyword.toLowerCase() || suffix !== currentSearch.suffix;
+    ledgerTitle.hidden = !previous;
+    ledgerTitle.textContent = previous
+      ? T('instantPrevious').replace('{name}', currentSearch.keyword)
+      : currentSearch.keyword;
+  }
+
+  function stopInstant() {
+    clearTimeout(instantTimer);
+    const visible = previewVisible();
+    instantJob?.controller.abort();
+    instantJob = null;
+    updateLedgerTitle();
+    if (!visible) return;
+    searchLabel.textContent = T('searchBtn');
+    resultsList.replaceChildren();
+    resultsSection.hidden = !currentSearch;
+    if (!currentSearch) return;
+    for (const row of currentSearch.rows.values()) resultsList.appendChild(row);
+    if (currentSearch.complete) sortRows();
+    errorSection.hidden = !!currentSearch.run || currentSearch.complete;
+    updateStats();
+  }
+
+  // No persistent history. Keep only status/date for recent exact matches.
+  function rememberResult(result) {
+    if (!instantToggle.checked || result.status === 'unknown') return;
+    const {domain, status, registered, checked_at} = result;
+    recentResults.delete(domain);
+    recentResults.set(domain, {domain, status, registered, checked_at, source: 'cache', at: Date.now()});
+    if (recentResults.size > 64) recentResults.delete(recentResults.keys().next().value);
+  }
+
+  function showPreviewRow(job, result) {
+    if (job !== instantJob || result.status === 'unknown') return;
+    if (!job.rows.size) {
+      if (activeRow) closePanel(false);
+      resultsList.replaceChildren();
+      resultsSection.hidden = false;
+      errorSection.hidden = true;
+      ledgerTitle.hidden = true;
+      ledgerTitle.textContent = job.keyword;
+      snapshotButton.hidden = snapshotButton.disabled = true;
+      progressTrack.hidden = progressCount.hidden = statsLine.hidden = true;
+      progressText.hidden = false;
+      if (job.total > 1) searchLabel.textContent = T('searchAll');
+    }
+    const row = buildRow(result, document.createElement('div'), true);
+    job.rows.set(result.domain, row);
+    // Network responses can arrive out of order. Keep the user's suffix order.
+    for (const domain of job.domains) {
+      if (job.rows.has(domain)) resultsList.appendChild(job.rows.get(domain));
+    }
+    const cached = Array.from(job.rows.keys()).every(name => job.results.get(name).source === 'cache');
+    progressText.textContent = T(cached ? 'instantCached' : 'instantPreviewLabel');
+  }
+
+  function scheduleInstant() {
+    if (!instantTlds.size || instantSettings.hidden) return updateLedgerTitle();
+    stopInstant();
+    if (!instantToggle.checked || document.hidden || composing) return;
+    const {keyword, suffix} = parseSearchInput(input.value);
+    if (keyword.length < 3 || !isValidLabel(keyword)) return;
+    const selected = getTlds();
+    const total = selected.length + (suffix && !selected.includes(suffix) ? 1 : 0);
+    if (validateSearch(keyword, selected, total)) return;
+    const tlds = (suffix ? [suffix] : selected.slice(0, 3)).filter(tld => instantTlds.has(tld));
+    if (!tlds.length) return;
+    instantTimer = setTimeout(() => {
+      const job = {
+        keyword: keyword.toLowerCase(), suffix, total, tlds: [], rows: new Map(), results: new Map(),
+        domains: tlds.map(tld => keyword.toLowerCase() + '.' + tld),
+        controller: new AbortController(), started: Date.now()
+      };
+      instantJob = job;
+      for (const [index, domain] of job.domains.entries()) {
+        const hit = recentResults.get(domain);
+        if (!hit || job.started - hit.at > 10000) {
+          job.tlds.push(tlds[index]);
+          continue;
+        }
+        job.results.set(domain, hit);
+        showPreviewRow(job, hit);
+      }
+      if (!job.tlds.length || instantMode === 'memory' || Date.now() < pauseUntil) {
+        job.finished = true;
+        return;
+      }
+      job.done = readInstant(job);
+    }, 350);
+  }
+
+  function canPromote(result) {
+    // A preview never includes registrar actions. Verify availability on
+    // submission and let the server attach offers only to the full response.
+    const age = Date.now() - Date.parse(result?.checked_at);
+    return age >= 0 && age <= 10000 && (result.status === 'registered' || result.status === 'reserved');
+  }
+
+  async function readInstant(job) {
+    const timer = setTimeout(() => job.controller.abort(), 3500);
+    let cooldown = 5;
+    try {
+      const res = await fetch('/api/preview', {
+        method: 'POST', headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({keyword: job.keyword, tlds: job.tlds, live: instantMode === 'live'}),
+        signal: job.controller.signal, cache: 'no-store'
+      });
+      if (!res.ok) {
+        cooldown = Math.max(cooldown, Number(res.headers.get('Retry-After')) || 0);
+        throw new Error();
+      }
+      const reader = res.body.getReader();
+      const decoder = new TextDecoder();
+      let buffered = '';
+      while (job.results.size < job.domains.length) {
+        const {value, done} = await reader.read();
+        if (job.controller.signal.aborted) return;
+        if (done) break;
+        const lines = (buffered + decoder.decode(value, {stream: true})).split('\n');
+        buffered = lines.pop();
+        for (const line of lines) {
+          const result = JSON.parse(line);
+          if ((!isResult(result) && result?.status !== 'skipped') || !job.domains.includes(result.domain) ||
+              job.results.has(result.domain)) continue;
+          job.results.set(result.domain, result);
+          if (result.status === 'skipped') continue;
+          if (job === instantJob) {
+            rememberResult(result);
+            showPreviewRow(job, result);
+          } else if (canPromote(result)) {
+            job.forward?.(result);
+          }
+        }
+      }
+    } catch {
+      // A preview is optional. Back off silently and keep manual search available.
+      if (job === instantJob) {
+        pauseUntil = Math.max(pauseUntil, Date.now() + cooldown * 1000);
+      }
+    } finally {
+      clearTimeout(timer);
+      job.finished = true;
+    }
+  }
+
+  function takeInstant(keyword, suffix) {
+    const job = instantJob;
+    if (!job || job.keyword !== keyword.toLowerCase() || job.suffix !== suffix ||
+        Date.now() - job.started > 10000) {
+      stopInstant();
+      return null;
+    }
+    instantJob = null; // Transfer ownership without restoring the previous table.
+    searchLabel.textContent = T('searchBtn');
+    return job;
+  }
+
   function doSearch() {
     const search = parseSearchInput(input.value);
     const { keyword: searchKeyword, suffix } = search;
     const tlds = getTlds();
-    const validation = validateSearch(searchKeyword, tlds);
+    const ordered = suffix ? [suffix, ...tlds.filter(tld => tld !== suffix)] : tlds;
+    const validation = validateSearch(searchKeyword, ordered);
     if (validation) {
       showFormError(validation.message, validation.target);
       return;
@@ -417,30 +639,32 @@
     if (!tldEditor.hidden) setTldEditorOpen(false);
     clearFormError();
 
-    const ordered = suffix ? [suffix, ...tlds.filter(tld => tld !== suffix)] : tlds;
     if (currentSearch) {
-      if (currentSearch.source && currentSearch.keyword === searchKeyword &&
-          currentSearch.suffix === suffix && currentSearch.tlds.join() === ordered.join()) return;
-      currentSearch.source?.close();
+      if (currentSearch.run && currentSearch.keyword === searchKeyword &&
+          currentSearch.suffix === suffix && currentSearch.tlds.join() === ordered.join()) return stopInstant();
+      currentSearch.run?.sources.forEach(source => source.close());
+      currentSearch.run?.preview?.controller.abort();
       clearTimeout(currentSearch.retryTimer);
       clearTimeout(currentSearch.retryRequest?.timeout);
       currentSearch.retryRequest?.controller.abort();
       if (activeRow) closePanel(false);
     }
 
+    const preview = takeInstant(searchKeyword, suffix);
     currentSearch = {
       ...search, tlds: ordered,
       pinnedDomain: suffix ? searchKeyword.toLowerCase() + '.' + suffix : '',
       rows: new Map(), results: new Map(), complete: false
     };
+    ledgerTitle.hidden = true;
     ledgerTitle.textContent = searchKeyword;
     app.classList.remove('idle');
     resultsSection.hidden = false;
-    requestMissing(currentSearch);
+    requestMissing(currentSearch, preview);
   }
 
-  function requestMissing(search) {
-    if (!search || search.source || search.complete) return;
+  function requestMissing(search, preview = null) {
+    if (!search || search.run || search.complete) return;
     // A disconnect after the last row but before "done" needs a fresh batch.
     if (search.results.size === search.tlds.length) {
       if (activeRow) closePanel(false);
@@ -448,32 +672,35 @@
     }
     if (!search.results.size) {
       search.rows.clear();
-      resultsList.replaceChildren();
+      if (!preview?.rows.size) resultsList.replaceChildren();
     }
-    const missing = [];
-    const pending = [];
+
+    const run = {sources: new Set(), preview, interrupted: false};
+    search.run = run;
+    const isCurrent = () => search === currentSearch && search.run === run;
+    const missing = [], pending = [], inFlight = [];
+    const domainFor = tld => search.keyword.toLowerCase() + '.' + tld;
     for (const tld of search.tlds) {
-      const domain = search.keyword.toLowerCase() + '.' + tld;
+      const domain = domainFor(tld);
       if (search.results.has(domain)) continue;
-      missing.push(tld);
-      pending.push(domain);
       if (!search.rows.has(domain)) {
-        const row = document.createElement('div');
+        const row = preview?.rows.get(domain) || document.createElement('div');
         search.rows.set(domain, row);
         resultsList.appendChild(row);
       }
+      const hit = preview?.results.get(domain);
+      if (canPromote(hit)) {
+        buildRow(hit, search.rows.get(domain));
+        search.results.set(domain, hit);
+        continue;
+      }
+      pending.push(domain);
+      if (!hit && preview?.tlds.includes(tld) && !preview.finished) inFlight.push(tld);
+      else missing.push(tld);
     }
-
-    const params = new URLSearchParams({
-      keyword: search.keyword, tlds: missing.join(','), stream: 'true', mode: 'summary'
-    });
-    if (missing.includes(search.suffix)) params.set('priority', search.suffix);
-    const source = new EventSource('/api/search?' + params);
-    search.source = source;
     errorSection.hidden = true;
     updateStats();
 
-    const isCurrent = () => search === currentSearch && search.source === source;
     // Render the default list at once. Yield between chunks of long custom
     // lists, allowing a fast response to fill its own slot before a placeholder.
     function renderPending(start) {
@@ -486,21 +713,19 @@
       if (end < pending.length) requestAnimationFrame(() => renderPending(end));
     }
     renderPending(0);
-    source.addEventListener('message', e => {
-      if (!isCurrent()) return;
-      let result;
-      try { result = JSON.parse(e.data); } catch { return; }
-      if (!isResult(result) || !search.rows.has(result.domain) || search.results.has(result.domain)) return;
+
+    function receive(result) {
+      if (!isCurrent() || !isResult(result) || !search.rows.has(result.domain) || search.results.has(result.domain)) return;
       buildRow(result, search.rows.get(result.domain));
       search.results.set(result.domain, result);
+      rememberResult(result);
       updateStats();
-    });
+    }
 
-    function finish(done) {
-      if (!isCurrent()) return;
-      source.close();
-      search.source = null;
-      search.complete = done && search.results.size === search.rows.size;
+    function finish() {
+      if (!isCurrent() || run.preview || run.sources.size) return;
+      search.run = null;
+      search.complete = !run.interrupted && search.results.size === search.rows.size;
       if (search.complete) {
         sortRows();
         retryUnknowns(search);
@@ -508,13 +733,51 @@
         for (const [domain, row] of search.rows) {
           if (!search.results.has(domain)) buildRow({ domain, status: 'interrupted' }, row);
         }
-        errorSection.hidden = false;
+        errorSection.hidden = previewVisible();
         errorMsg.textContent = T(search.results.size ? 'errorInterrupted' : 'errorSearchFailed');
       }
       updateStats();
     }
-    source.addEventListener('done', () => finish(true));
-    source.addEventListener('error', () => finish(false));
+
+    function stream(tlds) {
+      if (!tlds.length) return;
+      const params = new URLSearchParams({
+        keyword: search.keyword, tlds: tlds.join(','), stream: 'true', mode: 'summary'
+      });
+      if (tlds.includes(search.suffix)) params.set('priority', search.suffix);
+      const source = new EventSource('/api/search?' + params);
+      run.sources.add(source);
+      source.addEventListener('message', e => {
+        if (!isCurrent() || !run.sources.has(source)) return;
+        let result;
+        try { result = JSON.parse(e.data); } catch { return; }
+        receive(result);
+      });
+      function close(done) {
+        if (!run.sources.delete(source)) return;
+        source.close();
+        if (!done) run.interrupted = true;
+        finish();
+      }
+      source.addEventListener('done', () => close(true));
+      source.addEventListener('error', () => close(false));
+    }
+
+    // Start the other suffixes immediately. Only an interrupted or inconclusive
+    // preview needs another lookup after the user submits the form.
+    stream(missing);
+    if (inFlight.length) {
+      preview.forward = receive;
+      preview.done.then(() => {
+        if (!isCurrent()) return;
+        run.preview = null;
+        stream(inFlight.filter(tld => !search.results.has(domainFor(tld))));
+        finish();
+      });
+    } else {
+      run.preview = null;
+      finish();
+    }
   }
 
   function isResult(result) {
@@ -522,23 +785,30 @@
   }
 
   function updateStats() {
-    const { results, rows, complete, source } = currentSearch;
-    const c = { available: 0, registered: 0, reserved: 0, unknown: 0 };
-    results.forEach(r => c[r.status]++);
-    statsLine.textContent = T(complete ? 'ledgerStatsComplete' : 'ledgerStatsStreaming')
-      .replace('{total}', rows.size)
-      .replace('{received}', results.size)
-      .replace('{available}', c.available)
-      .replace('{registered}', c.registered)
-      .replace('{unknown}', c.unknown);
-    progressText.textContent = T(complete ? 'progressComplete' : source ? 'progressStreaming' : 'progressInterrupted');
+    if (previewVisible()) return;
+    const { results, rows, complete, run } = currentSearch;
+    progressText.hidden = progressCount.hidden = complete;
+    progressTrack.hidden = !run;
+    statsLine.hidden = !complete;
+    if (complete) {
+      let available = 0, unknown = 0;
+      results.forEach(r => {
+        if (r.status === 'available') available++;
+        if (r.status === 'unknown') unknown++;
+      });
+      statsLine.textContent = T('ledgerStatsComplete')
+        .replace('{total}', rows.size).replace('{available}', available)
+        + (unknown ? ' · ' + T('ledgerUnknown').replace('{unknown}', unknown) : '');
+    } else {
+      progressText.textContent = T(run ? 'progressStreaming' : 'progressInterrupted');
+    }
     progressCount.textContent = results.size + '/' + rows.size;
     progressFill.style.transform = 'scaleX(' + (results.size / rows.size) + ')';
     updateSnapshotButton();
   }
 
   function updateSnapshotButton() {
-    if (snapshotButton) snapshotButton.disabled = !currentSearch?.complete;
+    if (snapshotButton) snapshotButton.hidden = snapshotButton.disabled = previewVisible() || !currentSearch?.complete;
   }
 
   function isRecentDate(s) {
@@ -549,12 +819,12 @@
     return diff >= 0 && diff <= 6;
   }
 
-  function makeRowOpenable(row, domain) {
+  function makeRowOpenable(row, domain, status) {
     row.classList.add('clickable');
     row.dataset.openable = 'true';
     row.setAttribute('role', 'button');
     row.setAttribute('tabindex', '0');
-    row.setAttribute('aria-label', T('openDetailsLabel').replace('{domain}', domain));
+    row.setAttribute('aria-label', T('openDetailsLabel').replace('{domain}', domain) + ' · ' + status);
     row.onclick = () => openPanel(domain, row);
     row.onkeydown = e => {
       if (e.key === 'Enter' || e.key === ' ') {
@@ -564,7 +834,8 @@
     };
   }
 
-  function buildRow(r, row = document.createElement('div')) {
+  function buildRow(r, row = document.createElement('div'), preview = false) {
+    if (preview && r.status === 'available') r = {...r, status: 'unverified'};
     const recent = r.status === 'registered' && isRecentDate(r.registered);
     const tone = recent ? 'recent' : r.status;
     row.className = 'domain-row ' + tone;
@@ -597,8 +868,6 @@
         row.removeAttribute('aria-label');
         if (activeRow === row) panelRestoreTarget = copyBtn;
       }
-    } else if (r.status !== 'pending' && r.status !== 'interrupted') {
-      makeRowOpenable(row, r.domain);
     }
 
     const resultCell = document.createElement('div');
@@ -606,7 +875,19 @@
     if (r.status === 'available') {
       resultCell.appendChild(buildAvailableActions(r));
     } else {
-      resultCell.appendChild(buildResultValue(r, recent));
+      if (r.status === 'registered' && r.registered) {
+        const date = document.createElement('span');
+        date.className = 'registration-date';
+        date.textContent = recent ? shortDate(r.registered) : formatDate(r.registered);
+        date.title = T('labelRegistered');
+        resultCell.appendChild(date);
+      }
+      const status = buildResultValue(r, recent);
+      resultCell.appendChild(status);
+      if (!preview && r.status !== 'pending' && r.status !== 'interrupted') {
+        const date = r.status === 'registered' && r.registered ? ' ' + formatDate(r.registered) : '';
+        makeRowOpenable(row, r.domain, status.textContent + date);
+      }
     }
 
     row.replaceChildren(domain, resultCell);
@@ -670,20 +951,21 @@
     } else if (r.status === 'reserved') {
       value.className += 'reserved';
       value.textContent = T('tagReserved');
+    } else if (r.status === 'unverified') {
+      value.className += 'unknown';
+      value.textContent = T('instantUnverified');
     } else if (r.status === 'unknown') {
       value.className += 'unknown';
       value.textContent = T('tagUnknown');
-    } else if (recent) {
-      value.className += 'fresh';
-      value.textContent = shortDate(r.registered);
     } else {
-      value.className += 'registered';
-      value.textContent = r.registered ? formatDate(r.registered) : T('tagRegistered');
+      value.className += recent ? 'fresh' : 'registered';
+      value.textContent = T('tagRegistered');
     }
     return value;
   }
 
   function sortRows() {
+    if (previewVisible()) return;
     const focused = document.activeElement;
     sortedResults().forEach(r => resultsList.appendChild(currentSearch.rows.get(r.domain)));
     if (resultsList.contains(focused)) focused.focus({ preventScroll: true });
@@ -719,6 +1001,7 @@
           buildRow(summary, row);
           if (row === activeRow && status !== 'available') panelRestoreTarget = row;
           search.results.set(domain, summary);
+          rememberResult(data);
           if (search.complete) sortRows();
           updateStats();
         }
@@ -780,7 +1063,7 @@
   }
 
   async function createResultSnapshot() {
-    if (!snapshotButton || !currentSearch?.complete) return;
+    if (!snapshotButton || previewVisible() || !currentSearch?.complete) return;
     const search = currentSearch;
     snapshotButton.disabled = true;
     snapshotButton.textContent = T('snapshotWorking');

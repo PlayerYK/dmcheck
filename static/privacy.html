@@ -11,32 +11,37 @@
     <link rel="icon" type="image/png" sizes="16x16" href="/favicon-16x16.png">
     <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png">
     <link rel="manifest" href="/site.webmanifest">
-    <link rel="stylesheet" href="/legal.css?v=7">
+    <link rel="stylesheet" href="/legal.css?v=9">
     <script>!function(){var t=localStorage.getItem('dq_theme');if(t==='carbon')document.documentElement.setAttribute('data-theme','carbon')}()</script>
 </head>
 <body>
     <article>
         <a href="/" class="back">&larr; dmcheck</a>
         <h1>Privacy Policy</h1>
-        <p class="updated">Last updated: April 2026</p>
+        <p class="updated">Last updated: December 16, 2026</p>
 
         <h2>Information Collection</h2>
-        <p>This service requires no registration or login and collects no personal information. The server retains only standard access logs (IP addresses, timestamps, request paths) for operational troubleshooting.</p>
+        <p>The web search requires no registration or login. Server access logs used for troubleshooting may include IP addresses, timestamps and request URLs, which can contain the names and extensions you check.</p>
 
         <h2>Query Data</h2>
-        <p>Domain queries you initiate are forwarded to public WHOIS/RDAP servers. We may cache registered and reserved domain results to improve repeat-query performance; available results are not cached by default. We do not associate query keywords with user identity, nor do we use query history for analytics or profiling.</p>
+        <p>By default the site only receives the name you submit. If you enable instant checks, the site may preview results while you type. Page-only mode uses recent results in memory. Cache mode may send unfinished names to this site. In live mode, a notice next to the switch explains that a public registry may receive one name per pause. Switching to a different mode requires a new opt-in. Turn the switch off at any time.</p>
+        <p>Previews do not write to the server’s shared result cache. Submitted searches may cache registered and reserved results. Available results are not stored on the server by default. We do not use query history for analytics or profiling.</p>
+
+        <h2>Developer API</h2>
+        <p>The playground simulates requests in your browser. It does not send the names you enter or ask for a token. If the operator provides a contact link, it opens an email draft or an external contact page.</p>
+        <p>When enabled, the batch API requires a token. It may send names to registry services and does not use the website’s results cache. The token database stores hashes of the token and issuance request ID, a record ID, an operator note, the final six token characters, and creation, last use and revocation times. It does not store the full token or queried names. Revoked entries remain in the list.</p>
 
         <h2>Local Storage</h2>
-        <p>Your custom TLD list is saved in your browser's localStorage. This data never leaves your device.</p>
+        <p>Your instant check preference is saved only in this browser. Your custom extension list is also saved locally. The extensions used for each lookup are sent with the query.</p>
 
         <h2>Third Parties</h2>
-        <p>Domain status queries are sent to public WHOIS/RDAP registry services. This website uses Google Analytics for anonymous traffic statistics. If you click "Load screenshot" in a domain detail panel, that domain is requested from screenshot.domains to fetch the preview image and from favicon.im to fetch the favicon. If you click a registrar link, you leave dmcheck and the registrar receives the domain query through its own website. We do not sell usage data to advertisers or data brokers.</p>
+        <p>Submitted queries may go to public WHOIS/RDAP registry services. If you click "Load screenshot" in a domain detail panel, that domain is requested from screenshot.domains to fetch the preview image and from favicon.im to fetch the favicon. If you click a registrar link, you leave dmcheck and the registrar receives the domain query through its own website. We do not sell usage data to advertisers or data brokers.</p>
 
         <h2>Analytics</h2>
-        <p>This website uses Google Analytics to collect anonymous usage statistics (page views, referral sources, general location). No personally identifiable information is collected. You can opt out by using a browser extension such as <a href="https://tools.google.com/dlpage/gaoptout">Google Analytics Opt-out</a>.</p>
+        <p>When enabled by the site operator, Google Analytics collects usage statistics (page views, referral sources, general location). You can opt out by using a browser extension such as <a href="https://tools.google.com/dlpage/gaoptout">Google Analytics Opt-out</a>.</p>
 
         <h2>Cookies</h2>
-        <p>Google Analytics may set cookies to distinguish users. No other cookies or tracking scripts are used by this website.</p>
+        <p>Google Analytics may set cookies to distinguish users. The token management page uses a 30-minute session cookie for signed-in operators and does not load analytics.</p>
 
         <h2>Changes</h2>
         <p>This policy may be updated periodically. Changes take effect immediately upon publication.</p>

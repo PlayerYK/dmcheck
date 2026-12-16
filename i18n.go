@@ -7,6 +7,7 @@ import (
 	"os/exec"
 	"regexp"
 	"runtime/debug"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -94,6 +95,9 @@ func renderTemplate(tpl string, tr map[string]string, lang string) string {
 	result = replacePlaceholders(result, tr)
 	result = replaceContentAttrs(result, tr)
 	result = replaceSEOPlaceholders(result, lang)
+	result = strings.ReplaceAll(result, "{{INSTANT_TLDS}}", escapeHTML(strings.Join(AppConfig.InstantTLDs, ",")))
+	result = strings.ReplaceAll(result, "{{INSTANT_MODE}}", AppConfig.instantMode())
+	result = strings.ReplaceAll(result, "{{MAX_SEARCH_TLDS}}", strconv.Itoa(maxSearchTLDs))
 
 	if htmlLang, ok := htmlLangMap[lang]; ok {
 		result = reHtmlLang.ReplaceAllString(result, `<html lang="`+htmlLang+`"`)
