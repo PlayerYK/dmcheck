@@ -37,9 +37,12 @@ API_ENABLED=true API_TLDS=com,net go run .
 ```env
 API_ENABLED=true
 API_TLDS=com,net
+API_PRIVATE_BETA=false
 API_CONTACT=mailto:owner@example.org
 API_DB_PATH=data/dmcheck-tokens.sqlite
 ```
+
+内测时设置 `API_PRIVATE_BETA=true`。API 示例页和常见问题会标明尚未正式开放，示例页也会隐藏联系入口，即使设置了 `API_CONTACT`。此项只控制公开说明，接口仍由 `API_ENABLED` 控制，调用仍需有效 Token。
 
 远程管理使用 HTTPS。参考 [Nginx 配置](../deploy/dmcheck.nginx)，让同机代理通过回环地址访问服务，覆盖 `Host`、`X-Forwarded-Proto`、`X-Real-IP` 和 `X-Forwarded-For`。管理接口只信任来自回环地址的代理头。使用非标准端口时，`Host` 应保留浏览器地址里的端口。限制外部直接访问应用端口，避免在代理日志中记录认证头、Cookie 和请求或响应正文。
 

@@ -39,7 +39,9 @@ var faqTranslationKeys = [][2]string{
 	{"faqAPI", "faqAPIAnswer"},
 }
 
-func buildLangPages(sfs fs.FS) {
+// The playground reuses the same translated beta notice as the FAQ.
+func buildLangPages(sfs fs.FS) map[string]string {
+	notices := make(map[string]string)
 	tpl, err := fs.ReadFile(sfs, "index.html")
 	if err != nil {
 		log.Fatalf("Cannot read embedded index.html: %v", err)
@@ -68,6 +70,11 @@ func buildLangPages(sfs fs.FS) {
 			continue
 		}
 		page := renderTemplate(template, tr, lang)
+		// Use the same answer in the visible FAQ and its JSON-LD.
+		if beta := tr["faqAPIPrivateBetaAnswer"]; AppConfig.apiPrivateBeta() && beta != "" {
+			tr["faqAPIAnswer"] = beta
+			notices[lang] = beta
+		}
 		faqPage := renderFAQTemplate(string(faqTpl), tr, lang)
 		if AppConfig.GAID != "" {
 			page = injectGA(page, AppConfig.GAID)
@@ -76,6 +83,7 @@ func buildLangPages(sfs fs.FS) {
 		faqPages[lang] = []byte(faqPage)
 		log.Printf("Built %s page (%d bytes)", lang, len(langPages[lang]))
 	}
+	return notices
 }
 
 func injectGA(html, id string) string {

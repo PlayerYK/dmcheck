@@ -3,7 +3,7 @@
   "info": {
     "title": "dmcheck domain availability API",
     "version": "1.0.0",
-    "description": "The batch API is off by default. Contact the site operator privately for a token, base URL and allowed suffixes. The offline playground at /api.html shows a contact link when the operator enables the API and provides one. It never sends a live query or asks for a token."
+    "description": "Live batch requests require a valid bearer token. Availability, supported suffixes and limits depend on the deployment. The playground at /api.html only simulates requests."
   },
   "servers": [
     { "url": "/", "description": "A dmcheck instance with the API enabled" }
@@ -145,7 +145,7 @@
       "bearerAuth": {
         "type": "http",
         "scheme": "bearer",
-        "description": "Send `Authorization: Bearer <token>` from your backend over HTTPS to the issuing site. Keep the token out of URLs, browser code and logs. Ask the operator to revoke and replace a lost or exposed token."
+        "description": "Send `Authorization: Bearer <token>` from your backend over HTTPS to the issuing site. Keep the token out of URLs, browser code and logs."
       }
     },
     "headers": {

@@ -23,7 +23,7 @@ func clearRuntimeEnv(t *testing.T) {
 		"INSTANT_TLDS",
 		"INSTANT_LIVE",
 		"API_TLDS",
-		"API_ENABLED", "API_ADMIN_KEY_SHA256", "API_CONTACT", "API_DB_PATH",
+		"API_ENABLED", "API_PRIVATE_BETA", "API_ADMIN_KEY_SHA256", "API_CONTACT", "API_DB_PATH",
 		"API_TOKEN_SHA256",
 		"API_ANONYMOUS",
 		"API_MAX_BATCH",
@@ -117,6 +117,24 @@ func TestLoadEnvConfigOverrides(t *testing.T) {
 	}
 	if cfg.GAID != "G-TEST" || cfg.SiteURL != "https://example.test" || cfg.AppVersion != "v-test" {
 		t.Fatalf("site config = %+v", cfg)
+	}
+}
+
+func TestPrivateBetaIsOnlyAnAnnouncement(t *testing.T) {
+	clearRuntimeEnv(t)
+	t.Setenv("API_TLDS", "com,net")
+	t.Setenv("API_ADMIN_KEY_SHA256", strings.Repeat("a", 64))
+	t.Setenv("API_PRIVATE_BETA", "true")
+	if cfg := loadEnvConfig(); cfg.apiPrivateBeta() || cfg.DeveloperAPI.enabled() {
+		t.Fatal("announcement must not enable the API")
+	}
+	t.Setenv("API_ENABLED", "true")
+	if !loadEnvConfig().apiPrivateBeta() {
+		t.Fatal("missing private beta notice")
+	}
+	t.Setenv("API_PRIVATE_BETA", "")
+	if cfg := loadEnvConfig(); cfg.apiPrivateBeta() || !cfg.DeveloperAPI.enabled() {
+		t.Fatal("self-hosted API should not default to beta")
 	}
 }
 

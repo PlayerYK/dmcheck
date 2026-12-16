@@ -57,9 +57,9 @@ func adminRoutes(digest string, store *tokenStore) http.Handler {
 	})
 }
 
-// The playground is still an offline simulator. Only the contact link is
-// deployment-specific. Do not put any admin configuration in the public page.
-func playgroundMiddleware(next http.Handler, contact string) http.Handler {
+// The playground is always an offline simulator. A private beta notice
+// takes precedence over an operator's contact link in every language.
+func playgroundMiddleware(next http.Handler, contact string, notices map[string]string) http.Handler {
 	page, err := staticFiles.ReadFile("static/api.html")
 	if err != nil {
 		panic(err)
@@ -68,9 +68,24 @@ func playgroundMiddleware(next http.Handler, contact string) http.Handler {
 	if contact != "" {
 		link = "<a class=\"api-link contact\" href=\"" + html.EscapeString(contact) + "\" rel=\"noreferrer\">Contact the operator for a token ↗</a>"
 	}
-	body := []byte(strings.Replace(string(page), "<!--API_CONTACT-->", link, 1))
+	template := strings.Replace(string(page), "<!--API_CONTACT-->", link, 1)
+	render := func(lang, intro string) []byte {
+		markup := `<p class="api-intro" lang="` + htmlLangMap[lang] + `">` + html.EscapeString(intro) + `</p>`
+		return []byte(strings.Replace(template, "<!--API_INTRO-->", markup, 1))
+	}
+	pages := map[string][]byte{"en": render("en", "Try a batch domain check in your browser. No names are sent. All statuses and timestamps are simulated.")}
+	for lang, notice := range notices {
+		pages[lang] = render(lang, notice)
+	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != "/api.html" {
+		// Explicit locale paths take precedence over the browser preference.
+		lang, rest, _ := strings.Cut(strings.TrimPrefix(r.URL.Path, "/"), "/")
+		if r.URL.Path == "/api.html" {
+			lang, _, _ = strings.Cut(strings.ToLower(r.Header.Get("Accept-Language")), ",")
+			lang, _, _ = strings.Cut(lang, ";")
+			lang, _, _ = strings.Cut(strings.TrimSpace(lang), "-")
+			w.Header().Add("Vary", "Accept-Language")
+		} else if !supportedLangs[lang] || rest != "api.html" {
 			next.ServeHTTP(w, r)
 			return
 		}
@@ -81,6 +96,10 @@ func playgroundMiddleware(next http.Handler, contact string) http.Handler {
 		}
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		w.Header().Set("Cache-Control", "no-store")
+		body, ok := pages[lang]
+		if !ok {
+			body = pages["en"]
+		}
 		w.Write(body)
 	})
 }

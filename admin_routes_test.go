@@ -105,6 +105,30 @@ func TestTokenRoutes(t *testing.T) {
 		}
 	}
 
+	AppConfig.DeveloperAPI.PrivateBeta = true
+	h = newHandler(nil, previewLimiter(), store)
+	for _, tt := range []struct{ path, language, notice string }{
+		{"/api.html", "", "private beta"},
+		{"/api.html", "zh-CN,zh;q=0.9,en;q=0.8", "正在内测，尚未正式对外开放"},
+		{"/zh/api.html", "en", "正在内测"},
+		{"/api.html", "fr-FR", "not yet open to the public"},
+		{"/ja/api.html", "zh", "クローズドベータ"},
+		{"/ko/api.html", "", "비공개 베타"},
+		{"/es/api.html", "", "beta privada"},
+	} {
+		req := httptest.NewRequest("GET", testAdminOrigin+tt.path, nil)
+		req.Header.Set("Accept-Language", tt.language)
+		res := httptest.NewRecorder()
+		h.ServeHTTP(res, req)
+		body := res.Body.String()
+		if res.Code != 200 || !strings.Contains(body, tt.notice) || !strings.Contains(body, "connect-src 'none'") || strings.Contains(body, "example.org/contact") || strings.Contains(body, "Contact the operator") || strings.Contains(body, "/admin/") || strings.Contains(body, "<!--API_") {
+			t.Errorf("unexpected private beta page for %s [%s]", tt.path, tt.language)
+		}
+	}
+	if html := get("/openapi.json").Body.String(); strings.Contains(html, "Contact the site") || strings.Contains(html, "example.org/contact") {
+		t.Error("OpenAPI must not advertise token issuance")
+	}
+
 	cookie, csrf := adminLogin(t, h, nil)
 	created := checkAdmin(t, h, adminRequest("POST", "tokens", testAdminIssue, cookie, csrf), 201)
 	var issued struct {
@@ -132,9 +156,10 @@ func TestTokenRoutes(t *testing.T) {
 	if get("/").Code != 200 || get("/zh/faq.html").Code != 200 {
 		t.Fatal("website unavailable")
 	}
+	AppConfig.DeveloperAPI.PrivateBeta = false
 	AppConfig.DeveloperAPI.Contact = ""
 	store = boot()
-	if strings.Contains(get("/api.html").Body.String(), "example.org/contact") {
+	if page := get("/api.html").Body.String(); strings.Contains(page, "example.org/contact") || strings.Contains(page, "private beta") {
 		t.Fatal("stale contact")
 	}
 	checkAdmin(t, h, adminRequest("GET", "tokens", "", cookie, ""), 401)

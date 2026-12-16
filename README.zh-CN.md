@@ -147,6 +147,7 @@ node scripts/update-registrar-prices.mjs --dry-run
 | `INSTANT_TLDS` | （空） | 允许用户开启预查的完整后缀列表，用英文逗号分隔 |
 | `INSTANT_LIVE` | `false` | 允许双重开启后预查一个未命中的域名 |
 | `API_ENABLED` | `false` | 启用站长管理页和需要 Token 的开发者 API |
+| `API_PRIVATE_BETA` | `false` | API 示例页与 FAQ 显示内测说明并隐藏联系入口，不改变鉴权规则 |
 | `API_ADMIN_KEY_SHA256` | （空） | 管理员密钥的 SHA-256 摘要，64 个十六进制字符 |
 | `API_TLDS` | （空） | 独立的开发者 API 后缀允许列表，逗号分隔 |
 | `API_CONTACT` | （空） | API 开放时展示的公开联系方式，支持 `mailto:` 和 `https://` |

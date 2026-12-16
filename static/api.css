@@ -43,7 +43,7 @@ button { cursor: pointer; }
   padding: 3px 8px;
 }
 .api-title .contact { margin-left: auto; text-decoration: underline; text-underline-offset: 3px; }
-.api-intro { margin: 10px 0 20px; }
+.api-intro { margin: 10px 0 20px; color: var(--ink); font-size: 15px; }
 .playground {
   border-radius: var(--radius);
   box-shadow: var(--shadow);

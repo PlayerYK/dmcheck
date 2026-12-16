@@ -27,6 +27,7 @@ const (
 type developerAPIConfig struct {
 	TLDs             []string
 	Enabled          bool
+	PrivateBeta      bool
 	AdminKeySHA256   string
 	Contact          string
 	DBPath           string

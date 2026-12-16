@@ -8,7 +8,7 @@
     <meta name="description" content="Simulate a batch domain check in your browser. Explore the dmcheck v1 response format, error cases and OpenAPI specification for self-hosted servers.">
     <link rel="icon" href="/favicon.ico">
     <link rel="stylesheet" href="/style.css?v=34">
-    <link rel="stylesheet" href="/api.css?v=2">
+    <link rel="stylesheet" href="/api.css?v=3">
     <script src="/api.js?v=2"></script>
 </head>
 <body>
@@ -37,7 +37,7 @@
         <span class="simulation">Simulation only</span>
         <!--API_CONTACT-->
     </div>
-    <p class="api-intro">Try a batch domain check in your browser. No names are sent. All statuses and timestamps are simulated.</p>
+    <!--API_INTRO-->
     <noscript>Enable JavaScript to run the local simulation.</noscript>
 
     <section class="playground" aria-label="Batch domain check">
@@ -105,7 +105,7 @@ sample.net</textarea>
         <h2 id="referenceTitle">Using a self-hosted server</h2>
         <dl>
             <dt>Access</dt>
-            <dd>The API is off by default (404). If enabled, contact the site operator privately for a token. Use the contact link above when available. Send <code>Authorization: Bearer &lt;token&gt;</code> from your backend over HTTPS.</dd>
+            <dd>Live requests require a valid token. Send <code>Authorization: Bearer &lt;token&gt;</code> from your backend over HTTPS.</dd>
             <dt>Request</dt>
             <dd>Send a JSON object with a single <code>domains</code> array. Include up to 20 full ASCII names, counting duplicates, within 8,192 bytes. Use one label before an allowed suffix. Operators can lower the batch size and choose the allowed suffixes.</dd>
             <dt>Limits</dt>

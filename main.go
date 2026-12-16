@@ -104,16 +104,18 @@ func newHandler(rdb *redis.Client, limiter *RateLimiter, store *tokenStore) http
 	if api := AppConfig.DeveloperAPI; api.enabled() && store != nil {
 		mux.Handle(developerAPIPath, http.NewCrossOriginProtection().Handler(defaultResolver.handleDeveloperAPI(api, store)))
 		mux.Handle("/admin/", adminRoutes(api.AdminKeySHA256, store))
-		contact = api.Contact
+		if !api.PrivateBeta {
+			contact = api.Contact
+		}
 	}
 
 	staticFS, err := fs.Sub(staticFiles, "static")
 	if err != nil {
 		log.Fatal(err)
 	}
-	buildLangPages(staticFS)
+	notices := buildLangPages(staticFS)
 	fileServer := http.FileServer(http.FS(staticFS))
-	mux.Handle("/", langMiddleware(playgroundMiddleware(fileServer, contact)))
+	mux.Handle("/", playgroundMiddleware(langMiddleware(fileServer), contact, notices))
 
 	return canonicalHostMiddleware(limiter.Middleware(corsMiddleware(mux)))
 }

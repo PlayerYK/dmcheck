@@ -147,6 +147,7 @@ For systemd deployments, keep overrides in one server-side file: `/opt/dmcheck/d
 | `INSTANT_TLDS` | (empty) | Exact suffixes enabled for opt-in previews, separated by commas |
 | `INSTANT_LIVE` | `false` | Permit one external lookup on an opt-in preview miss |
 | `API_ENABLED` | `false` | Enable the operator console and token-authenticated API |
+| `API_PRIVATE_BETA` | `false` | Show private beta messaging in the playground and FAQ and hide the contact link. Authentication stays the same |
 | `API_ADMIN_KEY_SHA256` | (empty) | Admin key SHA-256 digest, 64 hexadecimal characters |
 | `API_TLDS` | (empty) | Separate comma-separated exact API suffix allowlist |
 | `API_CONTACT` | (empty) | Public contact link on the enabled site, `mailto:` or `https://` |

@@ -152,6 +152,48 @@ func TestFAQRoutesRenderTranslatedContentAndSEO(t *testing.T) {
 	}
 }
 
+func TestFAQPrivateBetaAnswers(t *testing.T) {
+	sfs := buildFAQPagesForTest(t)
+	AppConfig.DeveloperAPI = developerConfig("com")
+	buildLangPages(sfs)
+	normal := faqPages
+	AppConfig.DeveloperAPI.PrivateBeta = true
+	buildLangPages(sfs)
+	for _, lang := range allLangs {
+		data, err := fs.ReadFile(sfs, "lang/"+lang+".json")
+		if err != nil {
+			t.Fatal(err)
+		}
+		var tr map[string]string
+		if err := json.Unmarshal(data, &tr); err != nil {
+			t.Fatal(err)
+		}
+		answer := tr["faqAPIPrivateBetaAnswer"]
+		if answer == "" || strings.Contains(string(normal[lang]), answer) {
+			t.Fatalf("%s: missing or unconditional private beta answer", lang)
+		}
+		body := string(faqPages[lang])
+		if !strings.Contains(body, `data-i18n="faqAPIAnswer">`+escapeHTML(answer)+`</p>`) ||
+			strings.Contains(body, tr["faqAPIAnswer"]) || strings.Contains(strings.ToLower(body), "token") {
+			t.Errorf("%s: unexpected public API information", lang)
+		}
+		script := faqJSONScriptForTest.FindStringSubmatch(body)
+		var schema faqSchemaForTest
+		if len(script) != 2 || json.Unmarshal([]byte(script[1]), &schema) != nil {
+			t.Fatalf("%s: missing or invalid JSON-LD", lang)
+		}
+		match := false
+		for _, question := range schema.MainEntity {
+			if question.Name == tr["faqAPI"] && question.AcceptedAnswer.Text == answer {
+				match = true
+			}
+		}
+		if !match {
+			t.Errorf("%s: private beta FAQ and JSON-LD differ", lang)
+		}
+	}
+}
+
 func TestFAQJSONLDEscapesScriptContent(t *testing.T) {
 	tr := map[string]string{}
 	for _, keys := range faqTranslationKeys {

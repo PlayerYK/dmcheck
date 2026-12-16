@@ -17,6 +17,12 @@ test('playground is isolated from live requests and has no credential input', ()
   assert.match(html, /href="\/openapi\.json"/);
 });
 
+test('public API docs explain authentication without suggesting how to get a token', () => {
+  for (const doc of [html, JSON.stringify(spec)]) {
+    assert.doesNotMatch(doc, /mailto:|contact (?:the )?(?:site )?operator|contact link|ask the operator|request a token|sign up|\/admin\//i);
+  }
+});
+
 test('the initial playground request and success response match OpenAPI', () => {
   const initial = html.match(/<textarea id="domains"[^>]*>([^<]+)<\/textarea>/)[1];
   assert.deepEqual(JSON.parse(commandBody(initial)), operation.requestBody.content['application/json'].example);

@@ -103,6 +103,7 @@ func loadEnvConfig() runtimeConfig {
 	cfg.DeveloperAPI = developerAPIConfig{
 		TLDs:             envSuffixes("API_TLDS"),
 		Enabled:          envBool("API_ENABLED", false),
+		PrivateBeta:      envBool("API_PRIVATE_BETA", false),
 		AdminKeySHA256:   strings.TrimSpace(os.Getenv("API_ADMIN_KEY_SHA256")),
 		DBPath:           envString("API_DB_PATH", "data/dmcheck-tokens.sqlite"),
 		Contact:          apiContact(strings.TrimSpace(os.Getenv("API_CONTACT"))),
@@ -116,6 +117,11 @@ func loadEnvConfig() runtimeConfig {
 	cfg.SiteURL = strings.TrimRight(envString("SITE_URL", cfg.SiteURL), "/")
 	cfg.AppVersion = envString("APP_VERSION", cfg.AppVersion)
 	return cfg
+}
+
+// Private beta changes the public copy only. It never grants API access.
+func (cfg runtimeConfig) apiPrivateBeta() bool {
+	return cfg.DeveloperAPI.PrivateBeta && cfg.DeveloperAPI.enabled()
 }
 
 // Allow a single email address or a private contact page, never HTML or mail headers.

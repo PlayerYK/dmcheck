@@ -37,9 +37,12 @@ API_ENABLED=true API_TLDS=com,net go run .
 ```env
 API_ENABLED=true
 API_TLDS=com,net
+API_PRIVATE_BETA=false
 API_CONTACT=mailto:owner@example.org
 API_DB_PATH=data/dmcheck-tokens.sqlite
 ```
+
+Set `API_PRIVATE_BETA=true` to announce a private beta in the playground and FAQ. The playground hides the contact link even when `API_CONTACT` is set. This only changes public messaging. The API still requires `API_ENABLED=true` and a valid token for each call.
 
 Use HTTPS for remote access. Follow the [Nginx example](../deploy/dmcheck.nginx) to proxy over loopback on the same host and overwrite `Host`, `X-Forwarded-Proto`, `X-Real-IP` and `X-Forwarded-For`. Management requests only trust proxy headers from a loopback peer. On a nonstandard port, preserve the external port in `Host`. Restrict direct access to the application port. Keep authentication headers, cookies and request and response bodies out of proxy logs.
 
