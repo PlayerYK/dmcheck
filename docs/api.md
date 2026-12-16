@@ -83,10 +83,18 @@ Check the note and ending of the test token, revoke it and repeat the command. E
 
 Every call requires a valid token. The JSON body can contain up to `API_MAX_BATCH` names before deduplication (default 20, range 1–20) and must fit within 8 KiB.
 
-- **Default (`API_BATCH_ONLY=false`)** — Each token refills at 30 requests and `API_DOMAINS_PER_MINUTE` domains per minute (default 60, range 1–60). Bursts allow 3 requests and one batch of domains. Each token can have up to 3 requests in flight. An authenticated request consumes request capacity before body validation. Each normalized name counts once per batch, and domain capacity is spent only when the upstream lookup starts.
+- **Default (`API_BATCH_ONLY=false`)** — Each token refills at 30 requests and `API_DOMAINS_PER_MINUTE` domains per minute (default 60, range 1–60). Bursts allow 3 requests and one batch of domains. Each token can have up to 3 requests in flight. An authenticated request consumes request capacity before body validation. Each distinct, valid, allowed name counts once per batch when its lookup starts. Cache hits consume no domain quota.
 - **`API_BATCH_ONLY=true`** — This instance limits callers only by batch size. It disables the per-token request rate, domain quota and 3-request concurrency limit. Authentication, body size and the protections below still apply.
 
-A process handles up to 32 API HTTP requests at once. At most 4 batches can run upstream checks at once. While a manual web lookup is pending, the admission limit drops to 2 batches. Accepted batches continue. A batch runs up to 2 checks concurrently, with 2.5 seconds per item and 8 seconds for the batch. Explicit upstream throttling pauses new API lookups for 30 seconds. Limits are tracked in memory per process. There is no shared per-minute quota.
+**Cache and lookup order** — The API and web searches share in-flight summary lookups for the same domain. When Redis is enabled, both read and write the same summaries. A cache hit keeps the original `checked_at` time. Missing, invalid or future timestamps trigger a fresh lookup. Registered and reserved results use `REGISTERED_CACHE_TTL`. Available results are cached only when `AVAILABLE_CACHE_TTL` is positive. Unknown results are never cached. If Redis is unavailable, the API can still run live checks.
+
+After a fresh check, the service uses a single-key Redis script to replace an invalid timestamped entry or remove it if availability caching is off. The original value must still match. If Redis denies `EVAL`, invalid entries are ignored until expiry.
+
+For an uncached name, the server queries the configured WHOIS host. It retries an empty reply once after 500 ms. If WHOIS is unavailable or inconclusive, it tries RDAP. The summary lookup skips registrar referrals.
+
+**Capacity and deadlines** — Each process accepts up to 32 API HTTP requests and up to 4 batches of live checks at once. While a manual web lookup is active, the process admits new batches only if fewer than 2 are running. Accepted batches continue. A batch can check up to 16 different targets concurrently. Queries to the same WHOIS host run one at a time, with manual web queries first. The entire batch of lookups shares an 8-second deadline. Completed results are preserved and unfinished names return `timeout`.
+
+**Upstream throttling** — An explicit WHOIS busy or rate-limit message or an RDAP HTTP 429 starts a 30-second cooldown for that host and protocol in this process. Suffixes using the same host and protocol share the cooldown. Other services and cached results remain available. If throttling leaves a name unresolved, its row returns `unknown` with `upstream_limited` in an HTTP 200 response.
 
 | Symptom | What to check |
 | --- | --- |
@@ -95,7 +103,8 @@ A process handles up to 32 API HTTP requests at once. At most 4 batches can run 
 | Old entries are missing | Check the working directory and `API_DB_PATH`. A new path can create an empty database. Locate the original file before reissuing tokens |
 | API returns 401 | Check the issuing site, bearer header and revocation status. Admin keys cannot authorize lookups |
 | API returns 429 | With `API_BATCH_ONLY=false`, the token has exhausted its request, domain or concurrency allowance. Wait the number of seconds in `Retry-After` |
-| API returns 503 | Capacity is full, an upstream requested a pause or storage is unavailable. Honor `Retry-After` and check storage and server logs if failures persist |
+| API returns 503 | Capacity is full or the token store is unavailable. Honor `Retry-After` and check storage and server logs if failures persist |
+| HTTP 200 contains `upstream_limited` | Wait 30 seconds, then retry only the affected names |
 | HTTP 200 contains `unknown` | Inspect each item's `error`. Correct invalid names and unsupported suffixes first. An inconclusive result does not imply availability |
 
 ## 5. Persistence and upgrades

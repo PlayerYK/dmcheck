@@ -10,6 +10,34 @@ import (
 
 const lookupTimeout = 15 * time.Second
 
+// A rate-limit response applies only to the service that sent it. WHOIS
+// and RDAP keep separate tables, even for the same registry.
+type registryCooldown struct {
+	mu    sync.Mutex
+	until map[string]time.Time
+}
+
+func (c *registryCooldown) paused(host string) bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return time.Now().Before(c.until[host])
+}
+
+func (c *registryCooldown) pause(host string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.until == nil {
+		c.until = make(map[string]time.Time)
+	}
+	now := time.Now()
+	for name, expiry := range c.until {
+		if !now.Before(expiry) {
+			delete(c.until, name)
+		}
+	}
+	c.until[host] = now.Add(30 * time.Second)
+}
+
 // Admission is ordered before starting goroutines. A busy server is skipped so
 // that e.g. a pending .net query never blocks an unrelated registry.
 type whoisQueue struct {
@@ -83,6 +111,21 @@ func (q *whoisQueue) release(slot *whoisSlot) {
 	q.dispatch()
 }
 
+// A submitted web search can join an API lookup that's still in the queue.
+func (q *whoisQueue) promote(slot *whoisSlot) {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	i := slices.Index(q.waiting, slot)
+	if i < 0 || !slot.preview {
+		return
+	}
+	slot.preview = false
+	for i > 0 && q.waiting[i-1].preview {
+		q.waiting[i], q.waiting[i-1] = q.waiting[i-1], slot
+		i--
+	}
+}
+
 type lookupKey struct {
 	domain  string
 	summary bool
@@ -92,14 +135,20 @@ type lookupCall struct {
 	key     lookupKey
 	cancel  context.CancelFunc
 	waiters int
+	manual  bool
+	slot    *whoisSlot
+	owner   context.Context // only until a second waiter joins
+	started chan struct{}
 	done    chan struct{}
 	result  DomainResult
 }
 
 type domainResolver struct {
-	whois func(context.Context, string, string, time.Duration) (string, error)
-	rdap  func(context.Context, string, time.Duration) (DomainResult, error)
-	queue whoisQueue
+	whois         func(context.Context, string, string, time.Duration) (string, error)
+	rdap          func(context.Context, string, time.Duration) (DomainResult, error)
+	queue         whoisQueue
+	whoisCooldown registryCooldown
+	apiRDAP       chan struct{}
 
 	mu      sync.Mutex
 	pending map[lookupKey]*lookupCall
@@ -109,6 +158,7 @@ func newDomainResolver() *domainResolver {
 	return &domainResolver{
 		whois:   whoisQuery,
 		rdap:    rdapQuery,
+		apiRDAP: make(chan struct{}, rdapConcurrency-1),
 		queue:   whoisQueue{busy: make(map[string]bool), spacing: 100 * time.Millisecond},
 		pending: make(map[lookupKey]*lookupCall),
 	}
@@ -119,24 +169,68 @@ var defaultResolver = newDomainResolver()
 // Share only live work of the same depth. A details request must never join
 // a list lookup which intentionally skips registrar data.
 func (r *domainResolver) start(key lookupKey) *lookupCall {
+	return r.join(key, nil)
+}
+
+// The transport signals the first actual dispatch, after queueing and
+// cooldown checks. Both protocols share this signal, including fallbacks.
+type lookupDispatchKey struct{}
+
+func dispatchLookup(ctx context.Context) bool {
+	if ctx.Err() != nil {
+		return false
+	}
+	dispatch, _ := ctx.Value(lookupDispatchKey{}).(func() bool)
+	return dispatch == nil || dispatch()
+}
+
+func (r *domainResolver) join(key lookupKey, apiCtx context.Context) *lookupCall {
+	api := apiCtx != nil
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if existing := r.pending[key]; existing != nil {
 		existing.waiters++
+		existing.owner = nil
+		if !api {
+			existing.manual = true
+			if existing.slot != nil {
+				r.queue.promote(existing.slot)
+			}
+		}
 		return existing
 	}
 
 	// The lookup belongs to all waiters, not to the first HTTP request.
 	ctx, cancel := context.WithCancel(context.Background())
-	call := &lookupCall{key: key, cancel: cancel, waiters: 1, done: make(chan struct{})}
+	call := &lookupCall{key: key, cancel: cancel, waiters: 1, manual: !api, owner: apiCtx,
+		started: make(chan struct{}), done: make(chan struct{})}
+	ctx = context.WithValue(ctx, lookupDispatchKey{}, func() bool {
+		r.mu.Lock()
+		defer r.mu.Unlock()
+		// The only waiter can cancel before its wait goroutine wakes up.
+		if call.owner != nil && call.owner.Err() != nil {
+			cancel()
+			return false
+		}
+		if ctx.Err() != nil {
+			return false
+		}
+		select {
+		case <-call.started:
+		default:
+			close(call.started)
+		}
+		return true
+	})
 	r.pending[key] = call
 	var slot *whoisSlot
 	if server := whoisServers[registryTLD(key.domain)]; server != "" {
-		slot = r.queue.enqueue(server)
+		slot = r.queue.reserve(server, api)
+		call.slot = slot
 	}
 	go func() {
 		defer cancel()
-		call.result = r.resolve(ctx, key, slot)
+		call.result = r.resolve(ctx, key, slot, api)
 		call.result.CheckedAt = checkedNow()
 		r.mu.Lock()
 		if r.pending[key] == call {
@@ -164,40 +258,56 @@ func (r *domainResolver) wait(ctx context.Context, call *lookupCall) (DomainResu
 	}
 }
 
-func (r *domainResolver) query(ctx context.Context, domain string, slot *whoisSlot) (string, error) {
+// Parse before releasing the host slot so the next waiter observes any pause.
+// Only a successful, empty WHOIS response is eligible for an empty-read retry.
+func (r *domainResolver) query(ctx context.Context, domain string, slot *whoisSlot) (DomainResult, string, bool) {
 	defer r.queue.release(slot)
+	unknown := DomainResult{Domain: domain, Status: "unknown"}
 	select {
 	case <-slot.ready:
 	case <-ctx.Done():
-		return "", ctx.Err()
+		return unknown, "", false
 	}
-	if err := ctx.Err(); err != nil {
-		return "", err
+	if ctx.Err() != nil {
+		return unknown, "", false
 	}
-	return r.whois(ctx, domain, slot.server, lookupTimeout)
+	if r.whoisCooldown.paused(slot.server) {
+		unknown.NoRetry, unknown.upstreamLimited = true, true
+		return unknown, "", false
+	}
+	if !dispatchLookup(ctx) {
+		return unknown, "", false
+	}
+	raw, err := r.whois(ctx, domain, slot.server, lookupTimeout)
+	if err != nil {
+		return unknown, "", false
+	}
+	if strings.TrimSpace(raw) == "" {
+		return unknown, "", true
+	}
+	result, referral := parseWhoisRaw(domain, raw)
+	if result.upstreamLimited {
+		r.whoisCooldown.pause(slot.server)
+	}
+	if result.Status != "unknown" {
+		result.RawWhois = raw
+	}
+	return result, referral, false
 }
 
 func (r *domainResolver) registry(ctx context.Context, domain string, slot *whoisSlot) (DomainResult, string) {
-	raw, err := r.query(ctx, domain, slot)
-	if err == nil && strings.TrimSpace(raw) == "" {
+	result, referral, empty := r.query(ctx, domain, slot)
+	if empty {
 		select {
 		case <-ctx.Done():
-			return DomainResult{Domain: domain, Status: "unknown"}, ""
 		case <-time.After(500 * time.Millisecond):
-			raw, err = r.query(ctx, domain, r.queue.enqueue(slot.server))
+			result, referral, _ = r.query(ctx, domain, r.queue.reserve(slot.server, slot.preview))
 		}
-	}
-	if err != nil {
-		return DomainResult{Domain: domain, Status: "unknown"}, ""
-	}
-	result, referral := parseWhoisRaw(domain, raw)
-	if result.Status != "unknown" {
-		result.RawWhois = raw
 	}
 	return result, referral
 }
 
-func (r *domainResolver) resolve(ctx context.Context, key lookupKey, slot *whoisSlot) DomainResult {
+func (r *domainResolver) resolve(ctx context.Context, key lookupKey, slot *whoisSlot, api bool) DomainResult {
 	result := DomainResult{Domain: key.domain, Status: "unknown"}
 	if slot != nil {
 		var referral string
@@ -207,13 +317,10 @@ func (r *domainResolver) resolve(ctx context.Context, key lookupKey, slot *whois
 			return result
 		}
 		if result.Status == "registered" && referral != "" && referral != slot.server && ctx.Err() == nil {
-			raw, err := r.query(ctx, key.domain, r.queue.enqueue(referral))
-			if err == nil && raw != "" {
-				ref := parseWhoisResponse(key.domain, raw)
-				if ref.Status == "registered" {
-					mergeWhoisResults(&result, &ref)
-					result.RawWhois = raw
-				}
+			ref, _, _ := r.query(ctx, key.domain, r.queue.enqueue(referral))
+			if ref.Status == "registered" {
+				mergeWhoisResults(&result, &ref)
+				result.RawWhois = ref.RawWhois
 			}
 		}
 	}
@@ -221,6 +328,16 @@ func (r *domainResolver) resolve(ctx context.Context, key lookupKey, slot *whois
 		return result
 	}
 
+	// Reserve at least one RDAP slot for web searches and details, even
+	// when multiple API batches all need the fallback at once.
+	if api {
+		select {
+		case r.apiRDAP <- struct{}{}:
+			defer func() { <-r.apiRDAP }()
+		case <-ctx.Done():
+			return result
+		}
+	}
 	record, err := r.rdap(ctx, key.domain, lookupTimeout)
 	if result.Status == "unknown" {
 		if err == nil && record.Status != "unknown" {
@@ -229,6 +346,7 @@ func (r *domainResolver) resolve(ctx context.Context, key lookupKey, slot *whois
 		// The UI can offer manual inspection without hammering a registry
 		// that rejected the request or does not support this suffix.
 		result.NoRetry = key.summary && (result.NoRetry || record.NoRetry)
+		result.upstreamLimited = result.upstreamLimited || record.upstreamLimited
 	} else if err == nil && record.Status == "registered" {
 		mergeWhoisResults(&result, &record)
 	}

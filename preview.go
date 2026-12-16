@@ -164,9 +164,8 @@ func (r *domainResolver) handlePreview(rdb *redis.Client, limiter *RateLimiter, 
 // retry empty responses or persist intermediate input in the result cache.
 func (r *domainResolver) previewOne(ctx context.Context, domain string, slot *whoisSlot) DomainResult {
 	if slot != nil {
-		if raw, err := r.query(ctx, domain, slot); err == nil {
-			return parseWhoisResponse(domain, raw)
-		}
+		result, _, _ := r.query(ctx, domain, slot)
+		return result
 	} else if ctx.Err() == nil {
 		result, err := r.rdap(ctx, domain, previewTimeout)
 		if err == nil || result.NoRetry {

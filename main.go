@@ -102,7 +102,7 @@ func newHandler(rdb *redis.Client, limiter *RateLimiter, store *tokenStore) http
 	}
 	var liveAPI developerAPIConfig
 	if api := AppConfig.DeveloperAPI; api.enabled() && store != nil {
-		mux.Handle(developerAPIPath, http.NewCrossOriginProtection().Handler(defaultResolver.handleDeveloperAPI(api, store)))
+		mux.Handle(developerAPIPath, http.NewCrossOriginProtection().Handler(defaultResolver.handleDeveloperAPI(api, store, rdb)))
 		mux.Handle("/admin/", adminRoutes(api.AdminKeySHA256, store))
 		liveAPI = api
 	}

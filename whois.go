@@ -34,8 +34,8 @@ type DomainResult struct {
 	RawWhois            string               `json:"raw_whois,omitempty"`
 	RegistrationOptions []RegistrationOption `json:"registration_options,omitempty"`
 
-	// Only an explicit upstream busy/limit signal warrants a site-wide
-	// API pause. NoRetry can also mean an unsupported suffix or a proxy miss.
+	// Only explicit busy/limit signals pause this host. NoRetry can also
+	// mean an unsupported suffix or a proxy miss.
 	upstreamLimited bool
 }
 

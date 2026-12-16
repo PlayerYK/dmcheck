@@ -39,10 +39,10 @@ func TestReadCacheBatch(t *testing.T) {
 		}
 		cmd.(*redis.SliceCmd).SetVal([]any{
 			nil, "{",
-			`{"domain":"wrong.test","status":"available"}`,
-			`{"domain":"hit.test","status":"registered"}`,
-			`{"domain":"empty.test"}`,
-			`{"domain":"unknown.test","status":"unknown"}`,
+			`{"domain":"wrong.test","status":"registered","checked_at":"2000-01-01T00:00:00Z"}`,
+			`{"domain":"hit.test","status":"registered","checked_at":"2000-01-01T00:00:00Z"}`,
+			`{"domain":"empty.test","checked_at":"2000-01-01T00:00:00Z"}`,
+			`{"domain":"unknown.test","status":"unknown","checked_at":"2000-01-01T00:00:00Z"}`,
 		})
 		return nil
 	})
@@ -60,8 +60,20 @@ func TestSummaryPreservesCacheCheckTime(t *testing.T) {
 		case "mget":
 			cmd.(*redis.SliceCmd).SetVal([]any{cached})
 		case "set":
+			if cached == nil {
+				cmd.(*redis.BoolCmd).SetVal(true)
+				writes++
+				cached = string(cmd.Args()[2].([]byte))
+			}
+		case "eval":
+			args := cmd.Args()
+			if args[2] != 1 || args[3] != "dq:abc.com" || args[4] != cached ||
+				args[6] != (24*time.Hour).Milliseconds() {
+				t.Errorf("unexpected conditional replacement: %v", args)
+				return nil
+			}
 			writes++
-			cached = string(cmd.Args()[2].([]byte))
+			cached = string(args[5].([]byte))
 		default:
 			t.Errorf("unexpected command %s", cmd.Name())
 		}
@@ -69,25 +81,29 @@ func TestSummaryPreservesCacheCheckTime(t *testing.T) {
 	})
 	synctest.Test(t, func(t *testing.T) {
 		search := localResolver(t).handleSearch(rdb)
-		check := func(want string) {
+		check := func(want string, wantWrites int) {
 			t.Helper()
 			w := httptest.NewRecorder()
 			search(w, httptest.NewRequest("GET", "/api/search?keyword=abc.com&mode=summary&stream=true", nil))
 			line, _, _ := strings.Cut(w.Body.String(), "\n")
 			var result DomainResult
 			if json.Unmarshal([]byte(strings.TrimPrefix(line, "data: ")), &result) != nil ||
-				result.Status != "registered" || result.CheckedAt != want || writes != 1 {
-				t.Fatalf("want checked_at %q and a single write, got %q (%d writes)", want, line, writes)
+				result.Status != "registered" || result.CheckedAt != want || writes != wantWrites {
+				t.Fatalf("want checked_at %q and %d writes, got %q (%d writes)", want, wantWrites, line, writes)
 			}
 		}
-		stamp := checkedNow()
-		check(stamp)
-		time.Sleep(time.Minute)
-		check(stamp)
-		cached = `{"domain":"abc.com","status":"registered"}`
-		check("")
-		cached = `{"domain":"abc.com","status":"registered","checked_at":"broken"}`
-		check("")
+		for i, old := range []any{
+			nil,
+			`{"domain":"abc.com","status":"reserved"}`,
+			`{"domain":"abc.com","status":"registered","checked_at":"broken"}`,
+			`{"domain":"abc.com","status":"reserved","checked_at":"9999-01-01T00:00:00Z"}`,
+		} {
+			cached = old
+			stamp := checkedNow()
+			check(stamp, i+1)
+			time.Sleep(time.Minute)
+			check(stamp, i+1)
+		}
 	})
 }
 
@@ -111,7 +127,7 @@ func TestLiveAvailableInvalidatesRegistration(t *testing.T) {
 
 func TestCacheDetailWinsOverLateSummary(t *testing.T) {
 	detail := DomainResult{
-		Domain: "name.test", Status: "registered",
+		Domain: "name.test", Status: "registered", CheckedAt: checkedNow(),
 		Registered: "2001-01-01T00:00:00Z", Expires: "2099-01-01T00:00:00Z",
 		Registrar: "Example", RawWhois: "private", Nameservers: []string{"ns.test"},
 	}
@@ -137,9 +153,9 @@ func TestCacheDetailWinsOverLateSummary(t *testing.T) {
 		return nil
 	})
 	setCache(t.Context(), rdb, detail, false)
-	setCache(t.Context(), rdb, DomainResult{Domain: detail.Domain, Status: detail.Status}, true)
+	setCache(t.Context(), rdb, DomainResult{Domain: detail.Domain, Status: detail.Status, CheckedAt: detail.CheckedAt}, true)
 	var saved map[string]string
-	want := map[string]string{"domain": detail.Domain, "status": detail.Status, "registered": detail.Registered, "expires": detail.Expires}
+	want := map[string]string{"domain": detail.Domain, "status": detail.Status, "registered": detail.Registered, "expires": detail.Expires, "checked_at": detail.CheckedAt}
 	if writes != 2 || json.Unmarshal(value, &saved) != nil || !reflect.DeepEqual(saved, want) {
 		t.Fatalf("unexpected writes (%d) or cached fields: %s", writes, value)
 	}

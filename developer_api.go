@@ -15,6 +15,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/redis/go-redis/v9"
 )
 
 const (
@@ -131,11 +133,11 @@ type developerCredentials interface {
 	touch(context.Context, int64) error
 }
 
-func (r *domainResolver) handleDeveloperAPI(cfg developerAPIConfig, store *tokenStore) http.HandlerFunc {
+func (r *domainResolver) handleDeveloperAPI(cfg developerAPIConfig, store *tokenStore, rdb *redis.Client) http.HandlerFunc {
 	if store == nil {
 		return http.NotFound
 	}
-	return r.developerHandler(cfg, store)
+	return r.developerHandler(cfg, store, rdb)
 }
 
 func developerReject(w http.ResponseWriter, status, retry int) {
@@ -152,7 +154,7 @@ func developerReject(w http.ResponseWriter, status, retry int) {
 	}
 }
 
-func (r *domainResolver) developerHandler(cfg developerAPIConfig, store developerCredentials) http.HandlerFunc {
+func (r *domainResolver) developerHandler(cfg developerAPIConfig, store developerCredentials, rdb *redis.Client) http.HandlerFunc {
 	if !cfg.enabled() {
 		return http.NotFound
 	}
@@ -164,6 +166,23 @@ func (r *domainResolver) developerHandler(cfg developerAPIConfig, store develope
 	}
 	limits := &developerLimits{budgets: make(map[int64]*developerBudget)}
 	check := func(ctx context.Context, id int64, budget *developerBudget, rows []developerResult, work []int) (int, int) {
+		// Check only normalized, authorized names. Cached results keep their
+		// original timestamp and never consume a registry slot or domain quota.
+		var cached resultCache
+		if rdb != nil && len(work) != 0 {
+			domains := make([]string, len(work))
+			for j, i := range work {
+				domains[j] = rows[i].Domain
+			}
+			cached = loadResults(ctx, rdb, domains)
+			work = slices.DeleteFunc(work, func(i int) bool {
+				hit, ok := cached.hits[rows[i].Domain]
+				if ok {
+					rows[i].Status, rows[i].CheckedAt = hit.Status, hit.CheckedAt
+				}
+				return ok
+			})
+		}
 		var batch *developerBatch
 		if len(work) > 0 {
 			var status, retry int
@@ -183,7 +202,7 @@ func (r *domainResolver) developerHandler(cfg developerAPIConfig, store develope
 		if batch != nil {
 			ctx, cancel := context.WithTimeout(ctx, developerBatchTimeout)
 			defer cancel()
-			r.runDeveloperBatch(ctx, batch, rows, work)
+			r.runDeveloperBatch(ctx, batch, rows, work, cached)
 		}
 		return http.StatusOK, 0
 	}
@@ -251,28 +270,31 @@ func (r *domainResolver) developerHandler(cfg developerAPIConfig, store develope
 func (r *domainResolver) manualBusy() bool {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	return len(r.pending) > 0
+	for _, call := range r.pending {
+		if call.manual {
+			return true
+		}
+	}
+	return false
 }
 
-// Each batch has at most two checks, one per WHOIS host and one RDAP
-// lane. Four API batches still leave a fifth RDAP slot for manual work.
-// Each worker owns a distinct result row until it signals completion.
-func (r *domainResolver) runDeveloperBatch(ctx context.Context, batch *developerBatch, rows []developerResult, work []int) {
+// Start independent registries together. Avoid filling every worker with
+// queries for the same WHOIS host. RDAP-only names are grouped by suffix.
+func (r *domainResolver) runDeveloperBatch(ctx context.Context, batch *developerBatch, rows []developerResult, work []int, cached resultCache) {
 	active := make(map[string]bool)
-	done := make(chan int, 2)
-	server := func(i int) string { return whoisServers[registryTLD(rows[i].Domain)] }
+	done := make(chan int, maxBatchLookups)
+	server := func(i int) string {
+		tld := registryTLD(rows[i].Domain)
+		if host := whoisServers[tld]; host != "" {
+			return host
+		}
+		return "rdap:" + tld
+	}
 	for len(work) > 0 || len(active) > 0 {
-		for len(work) > 0 && len(active) < 2 {
-			var reason string
-			switch {
-			case ctx.Err() != nil:
-				reason = "timeout"
-			case batch.limits.paused():
-				reason = "upstream_limited"
-			}
-			if reason != "" {
+		for len(work) > 0 && len(active) < maxBatchLookups {
+			if ctx.Err() != nil {
 				for _, i := range work {
-					rows[i].Error = reason
+					rows[i].Error = "timeout"
 				}
 				work = nil
 				break
@@ -283,10 +305,10 @@ func (r *domainResolver) runDeveloperBatch(ctx context.Context, batch *developer
 			}
 			i := work[pos]
 			work = slices.Delete(work, pos, pos+1)
-			host := server(i)
-			active[host] = true
+			active[server(i)] = true
+			call := r.join(lookupKey{domain: rows[i].Domain, summary: true}, ctx)
 			go func() {
-				r.developerCheck(ctx, batch, &rows[i], host)
+				r.developerCheck(ctx, batch, &rows[i], call, cached)
 				done <- i
 			}()
 		}
@@ -297,43 +319,37 @@ func (r *domainResolver) runDeveloperBatch(ctx context.Context, batch *developer
 	}
 }
 
-func (r *domainResolver) developerCheck(ctx context.Context, batch *developerBatch, row *developerResult, server string) {
-	ctx, cancel := context.WithTimeout(ctx, previewTimeout)
-	defer cancel()
-	if server != "" {
-		slot := r.queue.reserve(server, true)
-		// Queueing is free. Hold the slot through parsing so the next
-		// waiter sees a registry pause before starting its own lookup.
-		defer r.queue.release(slot)
+func (r *domainResolver) developerCheck(ctx context.Context, batch *developerBatch, row *developerResult, call *lookupCall, cached resultCache) {
+	// Keep the reservation until dispatch. An already paused host, or a
+	// cancellation in the queue, should not consume the token's allowance.
+	if batch.budget != nil {
 		select {
-		case <-slot.ready:
+		case <-call.started:
+		case <-call.done:
 		case <-ctx.Done():
 		}
+		select {
+		case <-call.started:
+			batch.startLookup()
+		default:
+		}
 	}
-	if ctx.Err() != nil {
-		row.Error = "timeout"
-		return
-	}
-	if !batch.startLookup() {
-		row.Error = "upstream_limited"
-		return
-	}
-
-	var result DomainResult
-	if server == "" {
-		result = r.previewOne(ctx, row.Domain, nil)
-	} else if raw, err := r.whois(ctx, row.Domain, server, lookupTimeout); err == nil {
-		result = parseWhoisResponse(row.Domain, raw)
-	}
+	result, ok := r.wait(ctx, call)
 	switch {
-	case ctx.Err() != nil:
+	case !ok:
 		row.Error = "timeout"
-	case result.upstreamLimited:
-		batch.limits.pause()
-		row.Error = "upstream_limited"
 	case result.Status == "registered" || result.Status == "reserved" || result.Status == "available":
-		row.Status = result.Status
-		row.CheckedAt = checkedNow()
+		row.Status, row.CheckedAt = result.Status, result.CheckedAt
+		if cached.rdb != nil {
+			select {
+			case cacheWriters <- struct{}{}:
+				defer func() { <-cacheWriters }()
+				cached.store(ctx, result, true)
+			default:
+			}
+		}
+	case result.upstreamLimited:
+		row.Error = "upstream_limited"
 	default:
 		row.Error = "lookup_failed"
 	}

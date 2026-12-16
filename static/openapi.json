@@ -13,7 +13,7 @@
       "post": {
         "operationId": "checkDomains",
         "summary": "Check a batch of full domain names",
-        "description": "All requests require a bearer token. Servers may accept all suffixes or restrict them to a list. Acceptance does not guarantee that a registry can confirm availability.\n\n- In **batch-only mode**, the server limits the number of domains in each request without per-token rate or concurrency quotas. Service capacity limits and upstream pauses still apply.\n- With **per-token limits** enabled (the default), each server process tracks request and domain allowances separately for each token.\n- The **request allowance** refills at 30 per minute. Each token allows a burst of 3 requests and up to 3 in flight. An authenticated request that passes these limits counts before content type and body validation.\n- The **domain allowance** refills at 60 per minute by default, with a burst of one batch (up to 20 domains). Operators can lower the refill rate and batch size. The server reserves capacity for all distinct, valid, allowed names after normalization. Only lookups that start consume domain capacity, even if they later fail.\n- Each **batch** runs up to 2 checks at once with timeouts of 2.5 seconds per check and 8 seconds per batch. The response retains completed results if other lookups time out.",
+        "description": "All requests require a bearer token. Servers may accept all suffixes or restrict them to a list. Acceptance does not guarantee that a registry can confirm availability.\n\n- In **batch-only mode**, the server limits the number of domains in each request without per-token rate or concurrency quotas. Service capacity limits and per-host cooldowns still apply.\n- With **per-token limits** enabled (the default), each server process tracks request and domain allowances separately for each token.\n- The **request allowance** refills at 30 per minute. Each token allows a burst of 3 requests and up to 3 in flight. An authenticated request that passes these limits counts before content type and body validation.\n- The **domain allowance** refills at 60 per minute by default, with a burst of one batch (up to 20 domains). Operators can lower the refill rate and batch size. The server reserves capacity for distinct, valid, allowed names that miss the cache. Only lookups that start consume domain capacity, even if they later fail.\n- The API and web searches share in-flight summary lookups and an optional **Redis cache**. Cache hits preserve the original `checked_at` and consume no domain quota. An empty WHOIS reply triggers one retry. If WHOIS is unavailable or inconclusive, the server tries RDAP.\n- Each **batch** checks up to 16 different targets at once. Queries to a single WHOIS host run one at a time. All checks share an 8-second deadline. The response retains completed results and reports `timeout` for unfinished checks.\n- A WHOIS busy or rate-limit message or an RDAP HTTP 429 starts a **30-second cooldown** for that host and protocol. Other services and cached results remain available. Only affected names that remain unresolved return `upstream_limited`.",
         "security": [
           { "bearerAuth": [] }
         ],
@@ -125,7 +125,7 @@
             }
           },
           "503": {
-            "description": "The service is at capacity, the token store is unavailable or an upstream has requested a pause. Each process admits up to 4 concurrent lookup batches. While manual web lookups are active, it applies a limit of 2 to new admissions and lets running batches finish. Wait for Retry-After before trying again.",
+            "description": "The service is at capacity or the token store is unavailable. Each process handles up to 32 concurrent API requests and up to 4 batches of live checks. During manual web lookups, a new live batch can start only if fewer than 2 are running. Accepted batches continue. Wait for Retry-After before trying again.",
             "headers": {
               "Retry-After": { "$ref": "#/components/headers/RetryAfter" }
             },
@@ -194,7 +194,7 @@
           "index": { "type": "integer", "minimum": 0, "maximum": 19, "description": "Zero-based input position." },
           "domain": { "type": "string", "description": "Normalized lowercase domain name." },
           "status": { "type": "string", "enum": ["available", "registered", "reserved"] },
-          "checked_at": { "type": "string", "format": "date-time", "description": "Check time in UTC, in RFC 3339 format." }
+          "checked_at": { "type": "string", "format": "date-time", "description": "Original check time in UTC, in RFC 3339 format. A cached result can predate the request." }
         }
       },
       "UnknownDomain": {
@@ -207,7 +207,7 @@
           "status": { "type": "string", "enum": ["unknown"] },
           "error": {
             "type": "string",
-            "description": "Correct `invalid_domain` inputs and check the site's suffix list for `unsupported_suffix`. Retry only unresolved names after `lookup_failed` or `timeout`. For `upstream_limited`, allow the server's 30-second pause to expire before retrying.",
+            "description": "Correct `invalid_domain` inputs and check the site's suffix list for `unsupported_suffix`. Retry only unresolved names after `lookup_failed` or `timeout`. For `upstream_limited`, wait 30 seconds and retry only the names affected by that host's cooldown.",
             "enum": ["invalid_domain", "unsupported_suffix", "lookup_failed", "timeout", "upstream_limited"]
           }
         }

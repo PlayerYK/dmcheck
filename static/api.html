@@ -112,9 +112,15 @@ sample.net</textarea>
             <dt>Limits</dt>
             <dd><!--API_LIMITS--></dd>
             <dt>Results</dt>
-            <dd>Check every result even on HTTP 200. Each keeps its zero-based <code>index</code>. Confirmed statuses include a UTC <code>checked_at</code> timestamp. An <code>unknown</code> result includes an <code>error</code> and leaves availability unresolved.</dd>
+            <dd>Check each result by its zero-based <code>index</code>, even on HTTP 200. An <code>unknown</code> result includes an <code>error</code> and leaves availability unresolved.</dd>
+            <dt>Timing</dt>
+            <dd>Up to 16 checks can run at once. Requests to the same WHOIS host run one at a time. After 8 seconds the batch returns completed results and marks unfinished checks as <code>timeout</code>.</dd>
+            <dt>Check time</dt>
+            <dd>Confirmed statuses include a UTC <code>checked_at</code> timestamp. The API and web searches share an optional Redis cache. Hits keep the original check time and consume no domain quota.</dd>
+            <dt>Cooldowns</dt>
+            <dd>Each WHOIS or RDAP host has its own 30-second cooldown. If a result shows <code>upstream_limited</code>, wait 30 seconds and retry only the affected names.</dd>
             <dt>Retries</dt>
-            <dd>HTTP 429 means your token reached a limit. HTTP 503 means the service is temporarily unavailable. In either case, wait the number of seconds in <code>Retry-After</code>.</dd>
+            <dd>HTTP 429 means your token reached a limit. HTTP 503 means the service is at capacity or the token store is unavailable. In either case, wait the number of seconds in <code>Retry-After</code>.</dd>
         </dl>
     </section>
     <footer class="help-footer">

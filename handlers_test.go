@@ -130,6 +130,7 @@ func TestCacheTTLPolicy(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			tt.result.CheckedAt = now.Format(time.RFC3339)
 			got, ok := cacheTTL(tt.result, now)
 			if ok != tt.ok {
 				t.Fatalf("cacheTTL ok = %v, want %v", ok, tt.ok)
@@ -141,12 +142,21 @@ func TestCacheTTLPolicy(t *testing.T) {
 	}
 }
 
+func TestCacheRequiresObservationTime(t *testing.T) {
+	now := time.Now()
+	for _, stamp := range []string{"", "invalid", "0001-01-01T00:00:00Z", now.Add(time.Hour).Format(time.RFC3339)} {
+		if _, ok := cacheTTL(DomainResult{Status: "reserved", CheckedAt: stamp}, now); ok {
+			t.Errorf("accepted invalid checked_at %q", stamp)
+		}
+	}
+}
+
 func TestAvailableCacheTTLCanBeEnabled(t *testing.T) {
 	oldConfig := AppConfig
 	defer func() { AppConfig = oldConfig }()
 
 	AppConfig.AvailableCacheTTL = 15 * time.Minute
-	got, ok := cacheTTL(DomainResult{Status: "available"}, time.Now())
+	got, ok := cacheTTL(DomainResult{Status: "available", CheckedAt: checkedNow()}, time.Now())
 	if !ok {
 		t.Fatal("cacheTTL did not enable available caching")
 	}

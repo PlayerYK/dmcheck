@@ -29,7 +29,8 @@
 
         <h2>Developer API</h2>
         <p>The playground simulates requests in your browser. It does not send the names you enter or ask for a token. If the operator provides a contact link, it opens an email draft or an external contact page.</p>
-        <p>When enabled, the batch API requires a token. It may send names to registry services and does not use the website’s results cache. The token database stores hashes of the token and issuance request ID, a record ID, an operator note, the final six token characters, and creation, last use and revocation times. It does not store the full token or queried names. Revoked entries remain in the list.</p>
+        <p>When enabled, the batch API requires a token and may send domain names to registry services. The API and web searches can share a lookup in progress. When Redis is enabled, both can read and store the same cached results, including the domain name, status, check time and any registration and expiration dates. Available results are cached only if the operator enables this.</p>
+        <p>The token database stores hashes of the token and issuance request ID, a record ID, an operator note, the final six token characters, and creation, last use and revocation times. It does not store the full token or queried names. Revoked entries remain in the list.</p>
 
         <h2>Local Storage</h2>
         <p>Your instant check preference is saved only in this browser. Your custom extension list is also saved locally. The extensions used for each lookup are sent with the query.</p>

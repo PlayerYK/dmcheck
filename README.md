@@ -67,7 +67,7 @@ The web client sends `mode=summary` to `/api/search`. An optional `priority=net`
 Leave `INSTANT_TLDS` empty to hide the switch and disable the preview endpoint. Otherwise, set exact suffixes such as `com,co.uk` after checking each source’s terms. Visitors opt in for the current mode. Changing the mode requires a new opt-in.
 
 - **Page only** · Set `REDIS_ADDR=` and leave `INSTANT_LIVE=false`. No names leave the browser while typing. It can reuse recent results on this page.
-- **Cache only** · With Redis and `INSTANT_LIVE=false`, the browser can send a JSON POST to `/api/preview`. The server only reads cached results from submitted searches. A miss waits for submission.
+- **Cache only** · With Redis and `INSTANT_LIVE=false`, the browser can send a JSON POST to `/api/preview`. The server reads the cache shared by web searches and the batch API. A miss waits for submission.
 - **Live** · Set `INSTANT_LIVE=true` only when the upstream allows previews. The page must also request live mode. Each batch may check one uncached domain, without referrals or retries. Server cache reads still work during upstream cooldown. If a configured Redis server is unreachable, even at startup, the server pauses previews. A later successful cache read restores them automatically. Set `REDIS_ADDR=` when running without Redis.
 
 After 350 ms and at least three valid characters, the preview considers enabled suffixes in the first three selections or the one exact suffix typed. Press Enter to expand the same table. Only registered or reserved results checked in the last ten seconds can skip the normal search. A possible registration always goes through the submitted search path. A custom availability TTL can still apply there. The server never writes unfinished input to the shared cache. Avoid logging requests and bodies that contain names or credentials.
@@ -91,10 +91,12 @@ printf 'Authorization: Bearer %s\n' "$DMCHECK_API_KEY" | \
 unset DMCHECK_API_KEY
 ```
 
-- Send up to `API_MAX_BATCH` full names (default 20, counted before deduplication) and 8 KiB of JSON. Each result preserves its zero-based input `index`. Conclusive answers include `checked_at`. The API omits prices and raw records and bypasses the web results cache.
-- Even with `API_TLDS=*`, WHOIS and RDAP coverage varies. Check each item's `error` on HTTP 200. Never treat `unknown` as available.
+- Send up to `API_MAX_BATCH` full names (default 20, counted before deduplication) and 8 KiB of JSON. Each result preserves its zero-based input `index`. The API omits prices and raw records.
+- The API and web searches share in-flight summary lookups and, when enabled, a Redis cache. Confirmed results include `checked_at`. Cache hits keep the original check time and consume no domain quota.
+- Each batch has 8 seconds for up to 16 concurrent checks across different targets. Queries to the same WHOIS host run one at a time. An empty WHOIS reply triggers one retry. If WHOIS cannot confirm a status, the server tries RDAP.
+- Inspect each result on HTTP 200. A WHOIS or RDAP host that signals throttling enters a 30-second cooldown. Other hosts remain available. Retry only affected names marked `upstream_limited` after the cooldown. Even with `API_TLDS=*`, coverage varies. Never treat `unknown` as available.
 - By default, each token refills at 30 requests and 60 domains per minute, with bursts of 3 requests and one batch of domains. Up to 3 requests can run concurrently per token. `API_BATCH_ONLY=true` removes these per-token limits for all callers on this instance. Batch size, authentication, timeouts and overload protection still apply.
-- Missing, invalid or revoked tokens return 401. A token hitting its limits returns 429. Saturation, upstream pauses or unavailable storage can return 503. For 429 and 503, wait the number of seconds in `Retry-After`.
+- Missing, invalid or revoked tokens return 401. A token hitting its limits returns 429. The API returns 503 when capacity is full or the token store is unavailable. For 429 and 503, wait the number of seconds in `Retry-After`.
 
 **Upgrading** — `API_ANONYMOUS` and `API_TOKEN_SHA256` are ignored. Issue fresh tokens to existing callers. See [upgrades and rollback](docs/api.md#5-persistence-and-upgrades).
 

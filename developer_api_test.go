@@ -39,7 +39,7 @@ func testDeveloperModes(t *testing.T, cfg developerAPIConfig, test func(*testing
 }
 
 func developerTestHandler(r *domainResolver, cfg developerAPIConfig) http.HandlerFunc {
-	return r.developerHandler(cfg, developerTestTokens{"token-a": 1, "token-b": 2, "token-c": 3})
+	return r.developerHandler(cfg, developerTestTokens{"token-a": 1, "token-b": 2, "token-c": 3}, nil)
 }
 
 func developerRequestAs(secret, body string) *http.Request {
@@ -122,15 +122,15 @@ func testDeveloperAuthentication(t *testing.T, cfg developerAPIConfig) {
 		{TLDs: allowed, Enabled: true, AdminKeySHA256: digest, DomainsPerMinute: -1},
 		{TLDs: allowed, Enabled: true, AdminKeySHA256: digest, DomainsPerMinute: 61},
 	} {
-		if cfg.enabled() || developerResponse(r.handleDeveloperAPI(cfg, store), body).Code != 404 {
+		if cfg.enabled() || developerResponse(r.handleDeveloperAPI(cfg, store, nil), body).Code != 404 {
 			t.Fatal("invalid configuration exposed a developer API")
 		}
 	}
 	cfg.AdminKeySHA256 = digest
-	if developerResponse(r.handleDeveloperAPI(cfg, nil), body).Code != 404 {
+	if developerResponse(r.handleDeveloperAPI(cfg, nil, nil), body).Code != 404 {
 		t.Fatal("missing store exposed a developer API")
 	}
-	handler := r.handleDeveloperAPI(cfg, store)
+	handler := r.handleDeveloperAPI(cfg, store, nil)
 	record, secret, err := store.create(t.Context(), "project", "request-id")
 	if err != nil {
 		t.Fatal(err)
@@ -253,6 +253,9 @@ func TestDeveloperAPIOrderDedupAndPartialFailure(t *testing.T) {
 	}
 	r.rdap = func(_ context.Context, domain string, _ time.Duration) (DomainResult, error) {
 		calls.Add(1)
+		if domain == "empty.com" {
+			return DomainResult{Domain: domain, Status: "unknown"}, errors.New("no evidence")
+		}
 		if domain != "x.app" {
 			t.Errorf("unexpected RDAP query for %q", domain)
 		}
@@ -267,8 +270,8 @@ func TestDeveloperAPIOrderDedupAndPartialFailure(t *testing.T) {
 			t.Errorf("row %d = %+v, want %s", i, rows[i], want)
 		}
 	}
-	if rows[0].Domain != "a.com" || rows[2].Domain != "a.com" || rows[2].CheckedAt != rows[0].CheckedAt || calls.Load() != 5 {
-		t.Fatalf("expected one check per supported name, got %d calls for %+v", calls.Load(), rows)
+	if rows[0].Domain != "a.com" || rows[2].Domain != "a.com" || rows[2].CheckedAt != rows[0].CheckedAt || calls.Load() != 7 {
+		t.Fatalf("expected deduplication, one empty retry and fallback, got %d calls for %+v", calls.Load(), rows)
 	}
 }
 
@@ -387,24 +390,33 @@ func TestDeveloperAPIBacksOffWithoutRetry(t *testing.T) {
 func testDeveloperBackoff(t *testing.T, cfg developerAPIConfig) {
 	synctest.Test(t, func(t *testing.T) {
 		r := localResolver(t)
-		var calls int
-		r.rdap = func(_ context.Context, domain string, _ time.Duration) (DomainResult, error) {
-			calls++
-			return DomainResult{Domain: domain, Status: "unknown", NoRetry: true, upstreamLimited: true}, errors.New("RDAP HTTP 429")
+		var calls atomic.Int32
+		client := newRDAPClient(&http.Client{Transport: rdapTransport(func(req *http.Request) (*http.Response, error) {
+			if req.URL.Hostname() == "other.test" {
+				return rdapReply(404, `{"errorCode":404}`)
+			}
+			calls.Add(1)
+			return rdapReply(429, "")
+		})})
+		client.bases = map[string]string{"app": "https://limited.test/", "dev": "https://limited.test/dev/", "xyz": "https://other.test/"}
+		r.rdap = client.query
+		if !allDeveloperSuffixes(cfg.TLDs) {
+			cfg.TLDs = append(cfg.TLDs, "dev", "xyz", "com")
 		}
 		handler := developerTestHandler(r, cfg)
 		const body = `{"domains":["a.app","b.app"]}`
 		rows := developerResults(t, developerResponse(handler, body), 2)
-		if rows[0].Error != "upstream_limited" || rows[1].Error != "upstream_limited" || calls != 1 {
-			t.Fatalf("unexpected pause: %+v, %d calls", rows, calls)
+		if rows[0].Error != "upstream_limited" || rows[1].Error != "upstream_limited" || calls.Load() != 1 {
+			t.Fatalf("unexpected pause: %+v, %d calls", rows, calls.Load())
 		}
-		if w := developerResponseAs(handler, "token-b", body); w.Code != 503 || w.Header().Get("Retry-After") != "30" {
-			t.Fatalf("expected cooldown, got %d %v", w.Code, w.Header())
+		rows = developerResults(t, developerResponseAs(handler, "token-b", `{"domains":["c.dev","a.xyz","b.com"]}`), 3)
+		if rows[0].Error != "upstream_limited" || rows[1].Status != "available" || rows[2].Status != "registered" || calls.Load() != 1 {
+			t.Fatalf("only the affected RDAP host should pause: %+v", rows)
 		}
 		time.Sleep(30 * time.Second)
 		developerResults(t, developerResponse(handler, body), 2)
-		if calls != 2 {
-			t.Fatalf("expected one new RDAP call, got %d total", calls)
+		if calls.Load() != 2 {
+			t.Fatalf("expected one new RDAP call, got %d total", calls.Load())
 		}
 	})
 }
@@ -431,13 +443,13 @@ func testDeveloperTimeout(t *testing.T, cfg developerAPIConfig) {
 		w := httptest.NewRecorder()
 		go handler(w, developerRequest(body))
 		synctest.Wait()
-		if calls.Load() != 2 {
-			t.Fatal("expected two simultaneous checks")
+		if calls.Load() != 3 {
+			t.Error("expected one simultaneous check per independent WHOIS server")
 		}
-		time.Sleep(8 * time.Second)
+		time.Sleep(developerBatchTimeout)
 		synctest.Wait()
 		rows := developerResults(t, w, 8)
-		if rows[0].Status != "available" || calls.Load() != 6 || time.Since(start) != developerBatchTimeout || len(r.queue.busy) != 0 {
+		if rows[0].Status != "available" || calls.Load() != 3 || time.Since(start) != developerBatchTimeout || len(r.queue.busy) != 0 {
 			t.Fatal("timeout lost completed results or leaked a registry slot")
 		}
 		for _, row := range rows[1:] {
@@ -481,8 +493,8 @@ func testDeveloperCapacity(t *testing.T, cfg developerAPIConfig) {
 			go handler(w, developerRequestAs(token, single))
 		}
 		synctest.Wait()
-		if calls.Load() != 4 {
-			t.Fatalf("expected four concurrent calls for %v", tokens)
+		if calls.Load() != 1 {
+			t.Errorf("concurrent batches for identical names should share one lookup, got %d", calls.Load())
 		}
 		if cfg.BatchOnly {
 			if w := developerResponse(handler, single); w.Code != 503 || w.Header().Get("Retry-After") != "5" {
@@ -631,35 +643,39 @@ func TestDeveloperAPIBudgetCleanup(t *testing.T) {
 
 func TestDeveloperAPIUpstreamSignals(t *testing.T) {
 	r := localResolver(t)
-	r.whois = func(_ context.Context, domain, _ string, _ time.Duration) (string, error) {
-		if domain == "overloaded.com" {
+	var whoisCalls atomic.Int32
+	r.whois = func(_ context.Context, domain, server string, _ time.Duration) (string, error) {
+		if server == "shared" {
+			whoisCalls.Add(1)
 			return "Query rate limit: too many requests", nil
 		}
-		return "TLD is not supported", nil
+		return "Status: free", nil
 	}
-	client := newRDAPClient(&http.Client{Transport: rdapTransport(func(r *http.Request) (*http.Response, error) {
-		switch r.URL.Hostname() {
+	client := newRDAPClient(&http.Client{Transport: rdapTransport(func(req *http.Request) (*http.Response, error) {
+		switch req.URL.Hostname() {
 		case "rdap.org":
 			return rdapReply(404, "")
 		case "denied.test":
 			return rdapReply(403, "")
+		case "working.test":
+			return rdapReply(200, `{"ldhName":"b.net"}`)
 		default:
-			return rdapReply(429, "")
+			t.Errorf("unexpected RDAP server %s", req.URL.Hostname())
+			return rdapReply(500, "")
 		}
 	})})
-	client.bases = map[string]string{"app": "https://denied.test/", "org": "https://limited.test/"}
+	client.bases = map[string]string{"app": "https://denied.test/", "net": "https://working.test/"}
 	r.rdap = client.query
-	for _, name := range []string{"overloaded.com", "limited.org"} {
-		handler := developerTestHandler(r, developerConfig("com", "org", "app", "unknown"))
-		batch := `{"domains":["a.com","denied.app","proxy.unknown"]}`
-		for _, row := range developerResults(t, developerResponse(handler, batch), 3) {
-			if row.Error != "lookup_failed" {
-				t.Fatalf("unsupported domain or denied request caused a site-wide pause: %+v", row)
-			}
+	handler := developerTestHandler(r, developerConfig("*"))
+	body := `{"domains":["a.com","b.net","c.io","d.app","proxy.unknown"]}`
+	for _, token := range []string{"token-a", "token-b"} {
+		rows := developerResults(t, developerResponseAs(handler, token, body), 5)
+		if rows[0].Error != "upstream_limited" || rows[1].Status != "registered" || rows[2].Status != "available" ||
+			rows[3].Error != "lookup_failed" || rows[4].Error != "lookup_failed" {
+			t.Fatalf("WHOIS backoff must not block RDAP or unrelated hosts: %+v", rows)
 		}
-		row := developerResults(t, developerResponse(handler, `{"domains":["`+name+`"]}`), 1)[0]
-		if row.Error != "upstream_limited" || developerResponseAs(handler, "token-b", batch).Code != 503 {
-			t.Fatalf("expected a pause after an explicit upstream refusal: %+v", row)
-		}
+	}
+	if whoisCalls.Load() != 1 {
+		t.Fatalf("expected one call to the shared WHOIS server, got %d", whoisCalls.Load())
 	}
 }

@@ -217,10 +217,10 @@ func (resolver *domainResolver) search(ctx context.Context, rdb *redis.Client, d
 
 	// Read the whole set in one round trip. Priority only reorders a member
 	// of this batch, never introduces a new domain or changes JSON order.
-	cached := readCache(ctx, rdb, domains)
+	cached := loadResults(ctx, rdb, domains)
 	misses := make([]int, 0, len(domains))
 	for i, domain := range domains {
-		if hit, ok := cached[domain]; ok {
+		if hit, ok := cached.hits[domain]; ok {
 			if ctx.Err() != nil || emit(i, hit) != nil {
 				return false
 			}
@@ -264,12 +264,12 @@ func (resolver *domainResolver) search(ctx context.Context, rdb *redis.Client, d
 			}
 			// A slow cache must not delay a ready event. Skip cache writes
 			// under pressure instead of building an unbounded queue.
-			if cached != nil {
+			if cached.rdb != nil {
 				select {
 				case cacheWriters <- struct{}{}:
 					writes.Go(func() {
 						defer func() { <-cacheWriters }()
-						setCache(ctx, rdb, a.result, summary)
+						cached.store(ctx, a.result, summary)
 					})
 				default:
 				}
@@ -334,9 +334,21 @@ const cacheTimeout = 150 * time.Millisecond
 
 var cacheWriters = make(chan struct{}, maxBatchLookups)
 
+// Keep the old bytes of invalid entries only for the lifetime of the batch.
+// This lets a verified result repair an old key without racing newer writes.
+type resultCache struct {
+	rdb   *redis.Client
+	hits  map[string]DomainResult
+	stale map[string]string
+}
+
 func readCache(ctx context.Context, rdb *redis.Client, domains []string) map[string]DomainResult {
+	return loadResults(ctx, rdb, domains).hits
+}
+
+func loadResults(ctx context.Context, rdb *redis.Client, domains []string) resultCache {
 	if rdb == nil || len(domains) == 0 {
-		return nil
+		return resultCache{}
 	}
 	keys := make([]string, len(domains))
 	for i, domain := range domains {
@@ -346,9 +358,9 @@ func readCache(ctx context.Context, rdb *redis.Client, domains []string) map[str
 	defer cancel()
 	values, err := rdb.MGet(ctx, keys...).Result()
 	if err != nil {
-		return nil
+		return resultCache{}
 	}
-	cached := make(map[string]DomainResult)
+	cache := resultCache{rdb: rdb, hits: make(map[string]DomainResult)}
 	now := time.Now()
 	for i, value := range values {
 		raw, ok := value.(string)
@@ -359,40 +371,62 @@ func readCache(ctx context.Context, rdb *redis.Client, domains []string) map[str
 		if json.Unmarshal([]byte(raw), &result) != nil || result.Domain != domains[i] {
 			continue
 		}
-		// Keep legacy entries for manual searches until Redis expires them.
-		// Never turn a cache read into a fresh observation.
-		if result.CheckedAt != "" {
-			checked, err := time.Parse(time.RFC3339, result.CheckedAt)
-			if err != nil || checked.After(now) {
-				result.CheckedAt = ""
-			}
-		}
 		if _, ok := cacheTTL(result, now); ok {
-			cached[result.Domain] = result
+			cache.hits[result.Domain] = result
+		} else if !validCheckTime(result.CheckedAt, now) {
+			if cache.stale == nil {
+				cache.stale = make(map[string]string)
+			}
+			cache.stale[result.Domain] = raw
 		}
 	}
-	return cached
+	return cache
 }
 
 func setCache(ctx context.Context, rdb *redis.Client, result DomainResult, summary bool) {
-	if rdb == nil {
+	resultCache{rdb: rdb}.store(ctx, result, summary)
+}
+
+func (cache resultCache) store(ctx context.Context, result DomainResult, summary bool) {
+	if cache.rdb == nil {
 		return
 	}
-	ttl, ok := cacheTTL(result, time.Now())
-	if !ok {
-		return
-	}
-	data, err := json.Marshal(result.summary())
-	if err != nil {
+	now := time.Now()
+	ttl, save := cacheTTL(result, now)
+	old, stale := cache.stale[result.Domain]
+	if !save && !(stale && result.Status == "available" && validCheckTime(result.CheckedAt, now)) {
 		return
 	}
 	ctx, cancel := context.WithTimeout(ctx, cacheTimeout)
 	defer cancel()
-	if summary {
-		// Do not overwrite a fresher full lookup that won the race.
-		err = rdb.SetNX(ctx, cacheKey(result.Domain), data, ttl).Err()
+	key := cacheKey(result.Domain)
+	var err error
+	if !save {
+		// An available result is not stored by default. Remove only the
+		// exact legacy entry that this live result contradicts.
+		err = cache.rdb.Eval(ctx, `
+			if redis.call('GET', KEYS[1]) == ARGV[1] then
+				return redis.call('DEL', KEYS[1])
+			end
+			return 0`, []string{key}, old).Err()
 	} else {
-		err = rdb.Set(ctx, cacheKey(result.Domain), data, ttl).Err()
+		data, marshalErr := json.Marshal(result.summary())
+		if marshalErr != nil {
+			return
+		}
+		switch {
+		case stale:
+			err = cache.rdb.Eval(ctx, `
+				local current = redis.call('GET', KEYS[1])
+				if not current or current == ARGV[1] then
+					return redis.call('SET', KEYS[1], ARGV[2], 'PX', ARGV[3])
+				end
+				return 0`, []string{key}, old, data, max(ttl.Milliseconds(), 1)).Err()
+		case summary:
+			err = cache.rdb.SetNX(ctx, key, data, ttl).Err()
+		default:
+			err = cache.rdb.Set(ctx, key, data, ttl).Err()
+		}
 	}
 	if err != nil && ctx.Err() == nil {
 		log.Printf("redis cache write failed: %v", err)
@@ -407,7 +441,16 @@ func normalizeDomain(domain string) string {
 	return strings.ToLower(strings.TrimSpace(domain))
 }
 
+// Legacy entries predate both checked_at and stricter WHOIS parsing.
+func validCheckTime(stamp string, now time.Time) bool {
+	checked, err := time.Parse(time.RFC3339, stamp)
+	return err == nil && !checked.IsZero() && !checked.After(now)
+}
+
 func cacheTTL(result DomainResult, now time.Time) (time.Duration, bool) {
+	if !validCheckTime(result.CheckedAt, now) {
+		return 0, false
+	}
 	switch result.Status {
 	case "available":
 		if AppConfig.AvailableCacheTTL <= 0 {

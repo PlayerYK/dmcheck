@@ -34,9 +34,12 @@ type rdapNS struct {
 	LdhName string `json:"ldhName"`
 }
 
+const rdapConcurrency = 5
+
 type rdapClient struct {
-	client *http.Client
-	slots  chan struct{}
+	client   *http.Client
+	slots    chan struct{}
+	cooldown registryCooldown
 
 	mu      sync.Mutex
 	bases   map[string]string
@@ -45,7 +48,7 @@ type rdapClient struct {
 }
 
 func newRDAPClient(client *http.Client) *rdapClient {
-	return &rdapClient{client: client, slots: make(chan struct{}, 5)}
+	return &rdapClient{client: client, slots: make(chan struct{}, rdapConcurrency)}
 }
 
 var defaultRDAP = newRDAPClient(http.DefaultClient)
@@ -157,6 +160,14 @@ func (c *rdapClient) query(ctx context.Context, domain string, timeout time.Dura
 		return result, err
 	}
 	req.Header.Set("Accept", "application/rdap+json")
+	host := strings.ToLower(req.URL.Hostname())
+	if c.cooldown.paused(host) {
+		result.NoRetry, result.upstreamLimited = true, true
+		return result, nil
+	}
+	if !dispatchLookup(ctx) {
+		return result, context.Canceled
+	}
 	resp, err := c.client.Do(req)
 	if err != nil {
 		return result, err
@@ -168,6 +179,9 @@ func (c *rdapClient) query(ctx context.Context, domain string, timeout time.Dura
 	}
 	if resp.StatusCode != http.StatusOK && resp.StatusCode != http.StatusNotFound {
 		result.upstreamLimited = resp.StatusCode == http.StatusTooManyRequests
+		if result.upstreamLimited {
+			c.cooldown.pause(host)
+		}
 		result.NoRetry = resp.StatusCode >= 400 && resp.StatusCode < 500 && resp.StatusCode != http.StatusRequestTimeout
 		return result, fmt.Errorf("RDAP HTTP %d", resp.StatusCode)
 	}

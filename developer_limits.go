@@ -15,13 +15,12 @@ const (
 )
 
 // Only authenticated IDs get a budget. No credentials, visitor IPs or
-// domain names are retained. Capacity and upstream pauses are site-wide.
+// domain names are retained. Batch capacity is shared across callers.
 type developerLimits struct {
 	mu        sync.Mutex
 	budgets   map[int64]*developerBudget
 	nextSweep time.Time
 	active    int
-	retryAt   time.Time
 }
 
 type developerBudget struct {
@@ -72,15 +71,11 @@ type developerBatch struct {
 	remaining int
 }
 
-// A nil budget skips Token quotas but still requires site capacity and
-// respects registry pauses. Reserve quota atomically and spend it on dispatch.
+// A nil budget skips Token quotas but still requires site capacity. Reserve quota atomically and spend it on dispatch.
 func (l *developerLimits) admit(b *developerBudget, count int, manual bool) (*developerBatch, int, int) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	now := time.Now()
-	if now.Before(l.retryAt) {
-		return nil, http.StatusServiceUnavailable, int(math.Ceil(l.retryAt.Sub(now).Seconds()))
-	}
 	// Leave headroom during manual searches without interrupting any
 	// accepted batches. Manual WHOIS work also jumps ahead in the queue.
 	capacity := developerMaxBatches
@@ -110,30 +105,14 @@ func (b *developerBatch) finish() {
 	b.limits.mu.Unlock()
 }
 
-func (b *developerBatch) startLookup() bool {
+func (b *developerBatch) startLookup() {
+	if b.budget == nil {
+		return
+	}
 	b.limits.mu.Lock()
 	defer b.limits.mu.Unlock()
-	now := time.Now()
-	if now.Before(b.limits.retryAt) {
-		return false
-	}
-	if b.budget != nil {
-		// Admission guaranteed enough tokens for every reservation.
-		b.budget.domains.AllowN(now, 1)
-		b.budget.reserved--
-		b.remaining--
-	}
-	return true
-}
-
-func (l *developerLimits) pause() {
-	l.mu.Lock()
-	l.retryAt = time.Now().Add(30 * time.Second)
-	l.mu.Unlock()
-}
-
-func (l *developerLimits) paused() bool {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	return time.Now().Before(l.retryAt)
+	// Admission guaranteed enough tokens for every reservation.
+	b.budget.domains.AllowN(time.Now(), 1)
+	b.budget.reserved--
+	b.remaining--
 }
