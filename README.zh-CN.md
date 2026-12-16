@@ -14,7 +14,7 @@
 - **按需查看详情** — 打开结果可查看注册商、注册日期、域名服务器、状态码和原始 WHOIS。列表优先返回注册状态，不等待注册商补齐详情。详情抽屉先展示列表结果，再实时查询。网站截图和 favicon 按需加载。
 - **注册商比价** — 自部署时可选择开启。报价来自手动更新的参考表，覆盖范围和日期见[比价说明](#注册商跳转和价格比价)。打开比价抽屉可查看美元首年价、已有的续费价、价格来源和注册链接。
 - **分享查询结果** — 可先预览紧凑的 PNG，再复制、下载，或在支持的设备上分享。
-- **开发者 API** — 默认关闭。站长可在管理页生成和撤销 Token，调用方无需注册。每个 Token 独立限流。
+- **开发者 API** — 默认关闭。站长可在管理页生成和撤销 Token，调用方无需注册。默认按 Token 独立限流。
 - **界面** — 网页查询提供 Graphite 和 Carbon 两种主题，支持英语、中文、日语、韩语和西班牙语，并附常见问题。
 
 Go 服务使用注册局 WHOIS 和 IANA 引导的 RDAP，预置了 83 个后缀的 WHOIS 服务器映射。网页查询通过 SSE 逐项返回，按 IP 限流，可选用 Redis 缓存。前端、默认配置和 SQLite 驱动打包在一个二进制文件中。只有开启开发者 API 时才需要保存 Token 数据库。
@@ -91,8 +91,9 @@ printf 'Authorization: Bearer %s\n' "$DMCHECK_API_KEY" | \
 unset DMCHECK_API_KEY
 ```
 
-- 每批最多 20 个完整域名，请求体最多 8 KiB。结果按输入顺序返回，`index` 从 0 开始。确定状态附带 `checked_at`。即使 HTTP 返回 200，也要逐项检查 `unknown` 和 `error`。接口不返回报价或原始记录，不读写网页结果缓存。
-- 每个 Token 默认每分钟补充 30 次请求和 60 个域名，突发容量为 3 次请求和一批域名。同批去重，只有实际启动的查询才消耗域名额度。站点保留并发和上游过载保护。
+- 每批最多提交 `API_MAX_BATCH` 个完整域名（默认 20 个，按去重前计数），请求体最多 8 KiB。结果按输入顺序返回，`index` 从 0 开始。确定状态附带 `checked_at`。接口不返回报价或原始记录，不读写网页结果缓存。
+- 即使设置 `API_TLDS=*`，查询结果仍取决于 WHOIS 和 RDAP 的覆盖情况。HTTP 返回 200 时也要逐项检查 `error`，不能把 `unknown` 当作可注册。
+- 每个 Token 默认每分钟补充 30 次请求和 60 个域名，突发容量为 3 次请求和一批域名，最多同时处理 3 次请求。设置 `API_BATCH_ONLY=true` 后，本实例对所有调用方取消上述按 Token 计算的限制，仍保留每批数量上限、鉴权、超时和过载保护。
 - 缺少、无效或已撤销的 Token 返回 401。单个 Token 触发限流返回 429。服务繁忙、上游暂停或存储暂不可用时返回 503。遇到 429 或 503，请按 `Retry-After` 指定的秒数等待。
 
 **旧版升级**　`API_ANONYMOUS` 和 `API_TOKEN_SHA256` 已停用。请按[迁移步骤](docs/api.zh-CN.md#5-保留记录与升级)为原调用者重新发放 Token。
@@ -149,11 +150,12 @@ node scripts/update-registrar-prices.mjs --dry-run
 | `API_ENABLED` | `false` | 启用站长管理页和需要 Token 的开发者 API |
 | `API_PRIVATE_BETA` | `false` | API 示例页与 FAQ 显示内测说明并隐藏联系入口，不改变鉴权规则 |
 | `API_ADMIN_KEY_SHA256` | （空） | 管理员密钥的 SHA-256 摘要，64 个十六进制字符 |
-| `API_TLDS` | （空） | 独立的开发者 API 后缀允许列表，逗号分隔 |
+| `API_TLDS` | （空） | 留空禁用 API。用英文逗号分隔的列表按完整后缀匹配，单独填写 `*` 允许所有语法合法的后缀，含多段后缀 |
 | `API_CONTACT` | （空） | API 开放时展示的公开联系方式，支持 `mailto:` 和 `https://` |
 | `API_DB_PATH` | `data/dmcheck-tokens.sqlite` | 私有 SQLite 文件，可用相对工作目录的路径或绝对路径 |
-| `API_MAX_BATCH` | `20` | 原始输入数量上限及单个 Token 的域名突发容量，1–20 |
-| `API_DOMAINS_PER_MINUTE` | `60` | 单个 Token 每分钟补充的域名额度，1–60 |
+| `API_BATCH_ONLY` | `false` | 对所有 API 调用方取消单个 Token 的请求速率、域名额度和并发限制 |
+| `API_MAX_BATCH` | `20` | 每批原始输入数量上限，1–20。按 Token 限流时也用作域名突发容量 |
+| `API_DOMAINS_PER_MINUTE` | `60` | 单个 Token 每分钟补充的域名额度，1–60。仅在 `API_BATCH_ONLY=false` 时生效 |
 | `AVAILABLE_CACHE_TTL` | `0` | 可注册域名结果缓存时间；`0` 表示禁用可注册结果缓存 |
 | `REGISTERED_CACHE_TTL` | `2160h` | 已注册/保留域名的最大缓存时间；到期前会刷新已注册域名 |
 | `CACHE_TTL` | （空） | `AVAILABLE_CACHE_TTL` 的旧版别名 |

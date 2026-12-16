@@ -101,14 +101,17 @@ func loadEnvConfig() runtimeConfig {
 	cfg.InstantLive = envBool("INSTANT_LIVE", false)
 	cfg.InstantTLDs = envSuffixes("INSTANT_TLDS")
 	cfg.DeveloperAPI = developerAPIConfig{
-		TLDs:             envSuffixes("API_TLDS"),
-		Enabled:          envBool("API_ENABLED", false),
-		PrivateBeta:      envBool("API_PRIVATE_BETA", false),
-		AdminKeySHA256:   strings.TrimSpace(os.Getenv("API_ADMIN_KEY_SHA256")),
-		DBPath:           envString("API_DB_PATH", "data/dmcheck-tokens.sqlite"),
-		Contact:          apiContact(strings.TrimSpace(os.Getenv("API_CONTACT"))),
-		MaxBatch:         apiLimit("API_MAX_BATCH", developerMaxBatch),
-		DomainsPerMinute: apiLimit("API_DOMAINS_PER_MINUTE", developerMaxPerMin),
+		TLDs:           envSuffixes("API_TLDS"),
+		Enabled:        envBool("API_ENABLED", false),
+		BatchOnly:      envBool("API_BATCH_ONLY", false),
+		PrivateBeta:    envBool("API_PRIVATE_BETA", false),
+		AdminKeySHA256: strings.TrimSpace(os.Getenv("API_ADMIN_KEY_SHA256")),
+		DBPath:         envString("API_DB_PATH", "data/dmcheck-tokens.sqlite"),
+		Contact:        apiContact(strings.TrimSpace(os.Getenv("API_CONTACT"))),
+		MaxBatch:       apiLimit("API_MAX_BATCH", developerMaxBatch),
+	}
+	if !cfg.DeveloperAPI.BatchOnly {
+		cfg.DeveloperAPI.DomainsPerMinute = apiLimit("API_DOMAINS_PER_MINUTE", developerMaxPerMin)
 	}
 	if os.Getenv("API_TOKEN_SHA256") != "" || os.Getenv("API_ANONYMOUS") != "" {
 		log.Print("Ignoring obsolete API_TOKEN_SHA256 and API_ANONYMOUS. To enable the API, configure a new admin key and issue new tokens.")
@@ -159,8 +162,14 @@ func apiLimit(key string, maximum int) int {
 }
 
 func envSuffixes(key string) []string {
+	raw := os.Getenv(key)
+	// Only an explicit, standalone wildcard opens all developer suffixes.
+	// Ignore it in mixed lists and in preview settings as before.
+	if key == "API_TLDS" && strings.TrimSpace(raw) == "*" {
+		return []string{"*"}
+	}
 	var allowed []string
-	for _, entry := range strings.Split(os.Getenv(key), ",") {
+	for _, entry := range strings.Split(raw, ",") {
 		suffix := strings.TrimPrefix(normalizeDomain(entry), ".")
 		if isValidDomainSuffix(suffix) && !slices.Contains(allowed, suffix) {
 			allowed = append(allowed, suffix)

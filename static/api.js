@@ -10,7 +10,7 @@ const exampleErrors = {
   503: ['busy', 'Retry-After: 5'],
 };
 
-function mockResult(name, index, timeout) {
+function mockResult(name, index, scenario) {
   const input = name.trim().replace(/\.$/, '');
   const labels = input.split('.');
   const validLabel = /^[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?$/;
@@ -19,13 +19,13 @@ function mockResult(name, index, timeout) {
   }
   const domain = input.toLowerCase();
   const suffix = domain.slice(domain.indexOf('.') + 1);
-  if (!['com', 'net', 'io', 'co.uk'].includes(suffix)) {
-    return { index, domain, status: 'unknown', error: 'unsupported_suffix' };
+  if (scenario === 'timeout' || scenario === 'unsupported_suffix') {
+    return { index, domain, status: 'unknown', error: scenario };
   }
-  if (timeout) return { index, domain, status: 'unknown', error: 'timeout' };
 
   // Use deterministic fixtures so duplicates match without doing any lookups.
-  const status = { com: 'registered', net: 'available', io: 'reserved', 'co.uk': 'available' }[suffix];
+  const status = suffix === 'io' ? 'reserved' :
+    (suffix === 'net' || suffix === 'co.uk') ? 'available' : 'registered';
   return { index, domain, status, checked_at: '2026-01-15T12:00:00Z' };
 }
 
@@ -53,7 +53,7 @@ function simulate(body, scenario) {
     if (body.length > 8192) status = 413;
     else if (!domains.length || domains.length > 20) status = 400;
     else {
-      const results = domains.map((domain, i) => mockResult(domain, i, scenario === 'timeout'));
+      const results = domains.map((domain, i) => mockResult(domain, i, scenario));
       return { status: 200, body: { results } };
     }
   }

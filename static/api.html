@@ -9,7 +9,7 @@
     <link rel="icon" href="/favicon.ico">
     <link rel="stylesheet" href="/style.css?v=34">
     <link rel="stylesheet" href="/api.css?v=3">
-    <script src="/api.js?v=2"></script>
+    <script src="/api.js?v=3"></script>
 </head>
 <body>
 <main class="shell">
@@ -58,11 +58,12 @@
                 </div>
                 <textarea id="domains" rows="4" spellcheck="false" autocapitalize="off" autocomplete="off" autocorrect="off" aria-describedby="domainHelp">example.com
 sample.net</textarea>
-                <p id="domainHelp">One name per line, up to 20. Mock suffixes include <code>.com</code>, <code>.net</code>, <code>.io</code> and <code>.co.uk</code>.</p>
+                <p id="domainHelp">Enter up to 20 domains, one per line. Results are simulated.</p>
                 <label for="scenario">Mock response</label>
                 <select id="scenario" aria-describedby="scenarioHelp">
                     <option value="">Use the domain list</option>
                     <option value="timeout">200 · Lookup timeout</option>
+                    <option value="unsupported_suffix">200 · Suffix restricted by server</option>
                     <option value="400">400 · Bad request</option>
                     <option value="401">401 · Unauthorized</option>
                     <option value="405">405 · Method not allowed</option>
@@ -102,14 +103,14 @@ sample.net</textarea>
     </section>
 
     <section class="reference" aria-labelledby="referenceTitle">
-        <h2 id="referenceTitle">Using a self-hosted server</h2>
+        <h2 id="referenceTitle">Live API</h2>
         <dl>
             <dt>Access</dt>
             <dd>Live requests require a valid token. Send <code>Authorization: Bearer &lt;token&gt;</code> from your backend over HTTPS.</dd>
             <dt>Request</dt>
-            <dd>Send a JSON object with a single <code>domains</code> array. Include up to 20 full ASCII names, counting duplicates, within 8,192 bytes. Use one label before an allowed suffix. Operators can lower the batch size and choose the allowed suffixes.</dd>
+            <dd>Send one <code>domains</code> array of full ASCII names, such as <code>example.co.uk</code>. Keep the JSON body within 8,192 bytes. Duplicates count toward the batch size.</dd>
             <dt>Limits</dt>
-            <dd>Each token has its own limits. The default allowance refills at 30 requests and 60 domains per minute. Bursts allow 3 requests and 20 domains, with up to 3 requests in flight. Requests count before body validation. Each distinct normalized name counts once per batch when its lookup starts.</dd>
+            <dd><!--API_LIMITS--></dd>
             <dt>Results</dt>
             <dd>Check every result even on HTTP 200. Each keeps its zero-based <code>index</code>. Confirmed statuses include a UTC <code>checked_at</code> timestamp. An <code>unknown</code> result includes an <code>error</code> and leaves availability unresolved.</dd>
             <dt>Retries</dt>

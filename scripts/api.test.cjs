@@ -35,8 +35,8 @@ test('mock matches ordered, normalized results and per-domain errors', () => {
   const { results } = mock(' EXAMPLE.COM. \nA.co.uk\nn.io\nexample.com\nBAD.\nsub.a.com\nK.com').body;
   assert.deepEqual(results.map(row => row.index), [0, 1, 2, 3, 4, 5, 6]);
   assert.deepEqual(results[3], { ...results[0], index: 3 });
-  assert.deepEqual(results.map(row => row.status), ['registered', 'available', 'reserved', 'registered', 'unknown', 'unknown', 'unknown']);
-  assert.deepEqual(results.slice(4).map(row => row.error), ['invalid_domain', 'unsupported_suffix', 'invalid_domain']);
+  assert.deepEqual(results.map(row => row.status), ['registered', 'available', 'reserved', 'registered', 'unknown', 'registered', 'unknown']);
+  assert.deepEqual(results.slice(4).map(row => row.error), ['invalid_domain', undefined, 'invalid_domain']);
   assert.equal(results[4].domain, 'BAD');
   for (const row of results) {
     assert.equal('checked_at' in row, row.status !== 'unknown');
@@ -44,6 +44,8 @@ test('mock matches ordered, normalized results and per-domain errors', () => {
   }
   assert.deepEqual(mock('sample.net', 'timeout').body.results[0],
     { index: 0, domain: 'sample.net', status: 'unknown', error: 'timeout' });
+  assert.equal(mock('sample.ai').body.results[0].status, 'registered');
+  assert.equal(mock('sample.ai', 'unsupported_suffix').body.results[0].error, 'unsupported_suffix');
 });
 
 test('batch limits apply before deduplication, body size before input validation', () => {
@@ -100,5 +102,6 @@ test('live checks always require an operator-issued token; the mock never takes 
   assert.deepEqual(operation.security, [{ bearerAuth: [] }]);
   assert.equal(spec.components.securitySchemes.bearerAuth.scheme, 'bearer');
   assert.doesNotMatch(html, /anonymous|\/admin\//i);
-  assert.match(html, /Each token has its own limits/);
+  assert.match(html, /<!--API_LIMITS-->/);
+  assert.match(operation.description, /batch-only/i);
 });

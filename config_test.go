@@ -26,6 +26,7 @@ func clearRuntimeEnv(t *testing.T) {
 		"API_ENABLED", "API_PRIVATE_BETA", "API_ADMIN_KEY_SHA256", "API_CONTACT", "API_DB_PATH",
 		"API_TOKEN_SHA256",
 		"API_ANONYMOUS",
+		"API_BATCH_ONLY",
 		"API_MAX_BATCH",
 		"API_DOMAINS_PER_MINUTE",
 		"GA_ID",
@@ -181,5 +182,46 @@ func TestInstantAndAPIAccess(t *testing.T) {
 			}
 		}
 		t.Setenv(key, "")
+	}
+}
+
+func TestDeveloperAPISuffixAndQuotaSettings(t *testing.T) {
+	clearRuntimeEnv(t)
+	t.Setenv("API_ENABLED", "true")
+	t.Setenv("API_ADMIN_KEY_SHA256", strings.Repeat("a", 64))
+	t.Setenv("INSTANT_TLDS", "*")
+	t.Setenv("INSTANT_LIVE", "true")
+	t.Setenv("API_TLDS", " * ")
+	cfg := loadEnvConfig()
+	api := cfg.DeveloperAPI
+	if !api.enabled() || !allDeveloperSuffixes(api.TLDs) || cfg.instantMode() != "off" {
+		t.Fatal("a standalone wildcard must enable all suffixes only for the API")
+	}
+	if api.BatchOnly || api.MaxBatch != 20 || api.DomainsPerMinute != 60 {
+		t.Fatal("the wildcard must preserve default Token quotas and batch size")
+	}
+	t.Setenv("API_BATCH_ONLY", "true")
+	t.Setenv("API_DOMAINS_PER_MINUTE", "invalid")
+	t.Setenv("API_MAX_BATCH", "7")
+	t.Setenv("API_TLDS", "*,co.uk")
+	api = loadEnvConfig().DeveloperAPI
+	if !api.enabled() || !api.BatchOnly || api.MaxBatch != 7 || len(api.TLDs) != 1 || api.TLDs[0] != "co.uk" {
+		t.Fatal("batch-only mode must retain a configured allowlist and batch size")
+	}
+	for _, raw := range []string{"", "*,", "*,*", "*.com", "*,bad..suffix"} {
+		t.Setenv("API_TLDS", raw)
+		if loadEnvConfig().DeveloperAPI.enabled() {
+			t.Errorf("API_TLDS=%q must not enable the API", raw)
+		}
+	}
+	t.Setenv("API_TLDS", "*")
+	t.Setenv("API_MAX_BATCH", "21")
+	if loadEnvConfig().DeveloperAPI.enabled() {
+		t.Fatal("batch-only mode must reject an invalid batch size")
+	}
+	t.Setenv("API_MAX_BATCH", "")
+	t.Setenv("API_BATCH_ONLY", "invalid")
+	if loadEnvConfig().DeveloperAPI.enabled() {
+		t.Fatal("a typo must not silently bypass Token quotas")
 	}
 }

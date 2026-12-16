@@ -27,6 +27,7 @@ const (
 type developerAPIConfig struct {
 	TLDs             []string
 	Enabled          bool
+	BatchOnly        bool
 	PrivateBeta      bool
 	AdminKeySHA256   string
 	Contact          string
@@ -35,13 +36,17 @@ type developerAPIConfig struct {
 	MaxBatch         int
 }
 
+func allDeveloperSuffixes(allowed []string) bool {
+	return len(allowed) == 1 && allowed[0] == "*"
+}
+
 func (cfg developerAPIConfig) enabled() bool {
 	if !cfg.Enabled || len(cfg.TLDs) == 0 || cfg.MaxBatch < 0 || cfg.MaxBatch > developerMaxBatch ||
 		cfg.DomainsPerMinute < 0 || cfg.DomainsPerMinute > developerMaxPerMin {
 		return false
 	}
 	for _, suffix := range cfg.TLDs {
-		if !isValidDomainSuffix(suffix) {
+		if !allDeveloperSuffixes(cfg.TLDs) && !isValidDomainSuffix(suffix) {
 			return false
 		}
 	}
@@ -107,7 +112,7 @@ func developerRows(names []*string, allowed []string) ([]developerResult, []int,
 		domain = strings.ToLower(domain)
 		rows[i].Domain = domain
 		_, suffix, _ := strings.Cut(domain, ".")
-		if !slices.Contains(allowed, suffix) {
+		if !allDeveloperSuffixes(allowed) && !slices.Contains(allowed, suffix) {
 			rows[i].Error = "unsupported_suffix"
 			continue
 		}
@@ -154,7 +159,7 @@ func (r *domainResolver) developerHandler(cfg developerAPIConfig, store develope
 	if cfg.MaxBatch == 0 {
 		cfg.MaxBatch = developerMaxBatch
 	}
-	if cfg.DomainsPerMinute == 0 {
+	if !cfg.BatchOnly && cfg.DomainsPerMinute == 0 {
 		cfg.DomainsPerMinute = developerMaxPerMin
 	}
 	limits := &developerLimits{budgets: make(map[int64]*developerBudget)}
@@ -206,12 +211,15 @@ func (r *domainResolver) developerHandler(cfg developerAPIConfig, store develope
 			developerReject(w, http.StatusUnauthorized, 0)
 			return
 		}
-		budget := limits.request(id, cfg)
-		if budget == nil {
-			developerReject(w, http.StatusTooManyRequests, 2)
-			return
+		var budget *developerBudget
+		if !cfg.BatchOnly {
+			budget = limits.request(id, cfg)
+			if budget == nil {
+				developerReject(w, http.StatusTooManyRequests, 2)
+				return
+			}
+			defer limits.finishRequest(budget)
 		}
-		defer limits.finishRequest(budget)
 		if media, _, _ := mime.ParseMediaType(req.Header.Get("Content-Type")); media != "application/json" {
 			writeError(w, http.StatusUnsupportedMediaType, "unsupported_media_type")
 			return

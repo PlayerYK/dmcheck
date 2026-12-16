@@ -14,7 +14,7 @@ English · [简体中文](README.zh-CN.md)
 - **Details on demand** — Open a result to see its registrar, registration date, nameservers, status codes, and raw WHOIS where available. The list can show a confirmed status without waiting for a registrar referral. The drawer shows the current result while it loads a fresh lookup. Site screenshots and favicons load on demand.
 - **Registrar comparison** — Operators can enable comparisons from a manually updated [price snapshot](#registrar-links-and-price-comparison). Coverage varies by suffix. Open the comparison drawer to see USD registration and renewal prices where listed, along with price sources and registration links.
 - **Shareable results** — Preview a compact PNG of the results, then copy, download, or share it where supported.
-- **Developer API** — Off by default. Operators issue and revoke tokens in a web console. Each token has independent limits. Callers need no account.
+- **Developer API** — Off by default. Operators issue and revoke tokens in a web console. Per-token limits apply by default. Callers need no account.
 - **Interface** — Web search includes Graphite and Carbon themes, a separate FAQ, and five languages (English, 中文, 日本語, 한국어, Español).
 
 The Go service uses registry WHOIS and IANA-bootstrapped RDAP, with 83 suffixes mapped to WHOIS servers. Web search streams results over SSE, applies per-IP limits and supports Redis caching. The frontend, default configuration and SQLite driver ship in one binary. Only instances that enable the developer API need a persistent token database.
@@ -91,8 +91,9 @@ printf 'Authorization: Bearer %s\n' "$DMCHECK_API_KEY" | \
 unset DMCHECK_API_KEY
 ```
 
-- Send up to 20 full names and 8 KiB of JSON. Each result preserves its zero-based input `index`. Conclusive answers include `checked_at`. Inspect each item for `unknown` and `error` even on HTTP 200. The API omits prices and raw records and bypasses the web results cache.
-- Each token refills at 30 requests and 60 domains per minute by default, with bursts of 3 requests and one batch of domains. Names are deduplicated within each batch. Only started lookups consume domain capacity. The server also protects against overload and upstream throttling.
+- Send up to `API_MAX_BATCH` full names (default 20, counted before deduplication) and 8 KiB of JSON. Each result preserves its zero-based input `index`. Conclusive answers include `checked_at`. The API omits prices and raw records and bypasses the web results cache.
+- Even with `API_TLDS=*`, WHOIS and RDAP coverage varies. Check each item's `error` on HTTP 200. Never treat `unknown` as available.
+- By default, each token refills at 30 requests and 60 domains per minute, with bursts of 3 requests and one batch of domains. Up to 3 requests can run concurrently per token. `API_BATCH_ONLY=true` removes these per-token limits for all callers on this instance. Batch size, authentication, timeouts and overload protection still apply.
 - Missing, invalid or revoked tokens return 401. A token hitting its limits returns 429. Saturation, upstream pauses or unavailable storage can return 503. For 429 and 503, wait the number of seconds in `Retry-After`.
 
 **Upgrading** — `API_ANONYMOUS` and `API_TOKEN_SHA256` are ignored. Issue fresh tokens to existing callers. See [upgrades and rollback](docs/api.md#5-persistence-and-upgrades).
@@ -149,11 +150,12 @@ For systemd deployments, keep overrides in one server-side file: `/opt/dmcheck/d
 | `API_ENABLED` | `false` | Enable the operator console and token-authenticated API |
 | `API_PRIVATE_BETA` | `false` | Show private beta messaging in the playground and FAQ and hide the contact link. Authentication stays the same |
 | `API_ADMIN_KEY_SHA256` | (empty) | Admin key SHA-256 digest, 64 hexadecimal characters |
-| `API_TLDS` | (empty) | Separate comma-separated exact API suffix allowlist |
+| `API_TLDS` | (empty) | Empty disables the API. Use comma-separated exact suffixes or `*` alone for all syntactically valid suffixes, including multi-label ones |
 | `API_CONTACT` | (empty) | Public contact link on the enabled site, `mailto:` or `https://` |
 | `API_DB_PATH` | `data/dmcheck-tokens.sqlite` | Private SQLite file, relative to the working directory or absolute |
-| `API_MAX_BATCH` | `20` | Raw input count limit and per-token domain burst, 1–20 |
-| `API_DOMAINS_PER_MINUTE` | `60` | Per-token domain refill rate, 1–60 |
+| `API_BATCH_ONLY` | `false` | Disable per-token request rate, domain quota and concurrency limits for all API callers |
+| `API_MAX_BATCH` | `20` | Raw input count limit, 1–20. Also sets the domain burst when per-token limits are active |
+| `API_DOMAINS_PER_MINUTE` | `60` | Per-token domain refill rate, 1–60. Applies when `API_BATCH_ONLY=false` |
 | `AVAILABLE_CACHE_TTL` | `0`              | Cache TTL for available domains; `0` disables available-result caching |
 | `REGISTERED_CACHE_TTL` | `2160h`          | Max cache TTL for registered/reserved domains; registered domains are refreshed before expiry |
 | `CACHE_TTL`  | (empty)          | Legacy alias for `AVAILABLE_CACHE_TTL`                       |

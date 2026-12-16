@@ -30,6 +30,14 @@ func developerConfig(tlds ...string) developerAPIConfig {
 	return developerAPIConfig{Enabled: true, AdminKeySHA256: strings.Repeat("a", 64), TLDs: tlds}
 }
 
+func testDeveloperModes(t *testing.T, cfg developerAPIConfig, test func(*testing.T, developerAPIConfig)) {
+	t.Helper()
+	t.Run("allowlist", func(t *testing.T) { test(t, cfg) })
+	cfg.TLDs = []string{"*"}
+	cfg.BatchOnly = true
+	t.Run("all-batch-only", func(t *testing.T) { test(t, cfg) })
+}
+
 func developerTestHandler(r *domainResolver, cfg developerAPIConfig) http.HandlerFunc {
 	return r.developerHandler(cfg, developerTestTokens{"token-a": 1, "token-b": 2, "token-c": 3})
 }
@@ -89,6 +97,10 @@ func (b *developerBeforeRead) Read(p []byte) (int, error) {
 }
 
 func TestDeveloperAPIRequiresExplicitConfigAndToken(t *testing.T) {
+	testDeveloperModes(t, developerConfig("com"), testDeveloperAuthentication)
+}
+
+func testDeveloperAuthentication(t *testing.T, cfg developerAPIConfig) {
 	r := localResolver(t)
 	const body = `{"domains":["a.com"]}`
 	digest := fmt.Sprintf("%X", sha256.Sum256([]byte("admin-secret")))
@@ -114,7 +126,7 @@ func TestDeveloperAPIRequiresExplicitConfigAndToken(t *testing.T) {
 			t.Fatal("invalid configuration exposed a developer API")
 		}
 	}
-	cfg := developerAPIConfig{TLDs: allowed, Enabled: true, AdminKeySHA256: digest}
+	cfg.AdminKeySHA256 = digest
 	if developerResponse(r.handleDeveloperAPI(cfg, nil), body).Code != 404 {
 		t.Fatal("missing store exposed a developer API")
 	}
@@ -177,8 +189,11 @@ func TestDeveloperAPIRequiresExplicitConfigAndToken(t *testing.T) {
 }
 
 func TestDeveloperAPIEnvelope(t *testing.T) {
+	testDeveloperModes(t, developerConfig("com"), testDeveloperEnvelope)
+}
+
+func testDeveloperEnvelope(t *testing.T, cfg developerAPIConfig) {
 	r := localResolver(t)
-	cfg := developerConfig("com")
 	const body = `{"domains":["a.com"]}`
 	for _, tc := range []struct {
 		method, media, body string
@@ -257,6 +272,90 @@ func TestDeveloperAPIOrderDedupAndPartialFailure(t *testing.T) {
 	}
 }
 
+func TestDeveloperAPIAllSuffixes(t *testing.T) {
+	r := localResolver(t)
+	var calls atomic.Int32
+	client := newRDAPClient(&http.Client{Transport: rdapTransport(func(req *http.Request) (*http.Response, error) {
+		calls.Add(1)
+		switch req.URL.String() {
+		case "https://registry.test/domain/a.com.au":
+			return rdapReply(200, `{"ldhName":"a.com.au"}`)
+		case "https://rdap.org/domain/a.invalid":
+			// A proxy miss without an authoritative registry cannot prove availability.
+			return rdapReply(404, `{"errorCode":404}`)
+		default:
+			t.Errorf("unexpected RDAP request for %s", req.URL)
+			return rdapReply(500, "")
+		}
+	})})
+	client.bases = map[string]string{"au": "https://registry.test/"}
+	r.rdap = client.query
+	handler := developerTestHandler(r, developerConfig("*"))
+	const body = `{"domains":[" A.COM.AU. ","a.com.au","a.co.uk","x.io","a.invalid","plain","a..uk","a.*","K.com","a.uk/","-x.com"]}`
+	rows := developerResults(t, developerResponse(handler, body), 11)
+	for i, want := range []string{"registered", "registered", "registered", "available", "lookup_failed",
+		"invalid_domain", "invalid_domain", "invalid_domain", "invalid_domain", "invalid_domain", "invalid_domain"} {
+		if rows[i].Status != want && rows[i].Error != want {
+			t.Errorf("row %d = %+v, want %s", i, rows[i], want)
+		}
+	}
+	if calls.Load() != 2 || rows[0].Domain != "a.com.au" || rows[0].CheckedAt != rows[1].CheckedAt {
+		t.Fatal("wildcard mode must normalize and deduplicate names before lookup")
+	}
+}
+
+func TestDeveloperAPIBatchOnly(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		cfg := developerConfig("com")
+		cfg.BatchOnly = true
+		cfg.DomainsPerMinute = 1
+		handler := developerTestHandler(localResolver(t), cfg)
+		var names []string
+		for i := range 20 {
+			names = append(names, fmt.Sprintf(`"a%d.com"`, i))
+		}
+		body := `{"domains":[` + strings.Join(names, ",") + `]}`
+		// The same Token can exceed both old burst limits without waiting.
+		for range 4 {
+			for _, row := range developerResults(t, developerResponse(handler, body), 20) {
+				if row.Status != "registered" {
+					t.Fatalf("unexpected result for full batch: %+v", row)
+				}
+			}
+		}
+		row := developerResults(t, developerResponse(handler, `{"domains":["a.io"]}`), 1)[0]
+		if row.Error != "unsupported_suffix" {
+			t.Fatal("disabling Token quotas must not expand a suffix allowlist")
+		}
+	})
+}
+
+func TestDeveloperAPIBatchOnlyUploadCapacity(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		cfg := developerConfig("*")
+		cfg.BatchOnly = true
+		handler := developerTestHandler(localResolver(t), cfg)
+		release := make(chan struct{})
+		var waiting [32]*httptest.ResponseRecorder
+		for i := range waiting {
+			req := developerRequest(`{"domains":["invalid"]}`)
+			req.Body = &developerBeforeRead{ReadCloser: req.Body, once: func() { <-release }}
+			waiting[i] = httptest.NewRecorder()
+			go handler(waiting[i], req)
+		}
+		synctest.Wait()
+		w := developerResponse(handler, `{"domains":["a.com"]}`)
+		close(release)
+		synctest.Wait()
+		if w.Code != 503 || w.Header().Get("Retry-After") != "2" {
+			t.Fatalf("expected site-wide HTTP capacity response, got %d %v", w.Code, w.Header())
+		}
+		for _, w := range waiting {
+			developerResults(t, w, 1)
+		}
+	})
+}
+
 func TestDeveloperAPIBudgets(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		r := localResolver(t)
@@ -282,6 +381,10 @@ func TestDeveloperAPIBudgets(t *testing.T) {
 }
 
 func TestDeveloperAPIBacksOffWithoutRetry(t *testing.T) {
+	testDeveloperModes(t, developerConfig("app"), testDeveloperBackoff)
+}
+
+func testDeveloperBackoff(t *testing.T, cfg developerAPIConfig) {
 	synctest.Test(t, func(t *testing.T) {
 		r := localResolver(t)
 		var calls int
@@ -289,7 +392,7 @@ func TestDeveloperAPIBacksOffWithoutRetry(t *testing.T) {
 			calls++
 			return DomainResult{Domain: domain, Status: "unknown", NoRetry: true, upstreamLimited: true}, errors.New("RDAP HTTP 429")
 		}
-		handler := developerTestHandler(r, developerConfig("app"))
+		handler := developerTestHandler(r, cfg)
 		const body = `{"domains":["a.app","b.app"]}`
 		rows := developerResults(t, developerResponse(handler, body), 2)
 		if rows[0].Error != "upstream_limited" || rows[1].Error != "upstream_limited" || calls != 1 {
@@ -307,6 +410,10 @@ func TestDeveloperAPIBacksOffWithoutRetry(t *testing.T) {
 }
 
 func TestDeveloperAPITimeoutAndConcurrency(t *testing.T) {
+	testDeveloperModes(t, developerConfig("com", "io", "co.uk"), testDeveloperTimeout)
+}
+
+func testDeveloperTimeout(t *testing.T, cfg developerAPIConfig) {
 	synctest.Test(t, func(t *testing.T) {
 		r := localResolver(t)
 		var calls atomic.Int32
@@ -318,7 +425,7 @@ func TestDeveloperAPITimeoutAndConcurrency(t *testing.T) {
 			<-ctx.Done()
 			return "", ctx.Err()
 		}
-		handler := developerTestHandler(r, developerConfig("com", "io", "co.uk"))
+		handler := developerTestHandler(r, cfg)
 		const body = `{"domains":["ready.com","a.com","b.com","c.com","d.com","e.com","f.io","g.co.uk"]}`
 		start := time.Now()
 		w := httptest.NewRecorder()
@@ -342,6 +449,10 @@ func TestDeveloperAPITimeoutAndConcurrency(t *testing.T) {
 }
 
 func TestDeveloperAPIConcurrentTokensAndCapacity(t *testing.T) {
+	testDeveloperModes(t, developerConfig("app"), testDeveloperCapacity)
+}
+
+func testDeveloperCapacity(t *testing.T, cfg developerAPIConfig) {
 	synctest.Test(t, func(t *testing.T) {
 		r := localResolver(t)
 		release := make(chan struct{})
@@ -355,22 +466,29 @@ func TestDeveloperAPIConcurrentTokensAndCapacity(t *testing.T) {
 				return DomainResult{}, ctx.Err()
 			}
 		}
-		cfg := developerConfig("app")
 		cfg.MaxBatch, cfg.DomainsPerMinute = 3, 1
 		handler := developerTestHandler(r, cfg)
 		const single = `{"domains":["a.app"]}`
 		const full = `{"domains":["a.app","b.app","c.app"]}`
 		var waiting []*httptest.ResponseRecorder
-		for _, token := range []string{"token-a", "token-a", "token-a", "token-b"} {
+		tokens := []string{"token-a", "token-a", "token-a", "token-b"}
+		if cfg.BatchOnly {
+			tokens[3] = "token-a"
+		}
+		for _, token := range tokens {
 			w := httptest.NewRecorder()
 			waiting = append(waiting, w)
 			go handler(w, developerRequestAs(token, single))
 		}
 		synctest.Wait()
 		if calls.Load() != 4 {
-			t.Fatal("expected three concurrent calls from A and an independent one from B")
+			t.Fatalf("expected four concurrent calls for %v", tokens)
 		}
-		if w := developerResponse(handler, single); w.Code != 429 {
+		if cfg.BatchOnly {
+			if w := developerResponse(handler, single); w.Code != 503 || w.Header().Get("Retry-After") != "5" {
+				t.Fatal("only site capacity should reject the fifth request")
+			}
+		} else if w := developerResponse(handler, single); w.Code != 429 {
 			t.Fatal("expected A's fourth request to hit its own quota")
 		}
 		if w := developerResponseAs(handler, "token-c", full); w.Code != 503 || w.Header().Get("Retry-After") != "5" {
@@ -387,6 +505,10 @@ func TestDeveloperAPIConcurrentTokensAndCapacity(t *testing.T) {
 }
 
 func TestDeveloperAPIYieldsToManual(t *testing.T) {
+	testDeveloperModes(t, developerConfig("com"), testDeveloperManualPriority)
+}
+
+func testDeveloperManualPriority(t *testing.T, cfg developerAPIConfig) {
 	synctest.Test(t, func(t *testing.T) {
 		r := localResolver(t)
 		firstRelease, manualRelease := make(chan struct{}), make(chan struct{})
@@ -401,7 +523,7 @@ func TestDeveloperAPIYieldsToManual(t *testing.T) {
 			}
 			return "Status: free", nil
 		}
-		handler := developerTestHandler(r, developerConfig("com"))
+		handler := developerTestHandler(r, cfg)
 		first, second, third := httptest.NewRecorder(), httptest.NewRecorder(), httptest.NewRecorder()
 		go handler(first, developerRequest(`{"domains":["first.com"]}`))
 		synctest.Wait()

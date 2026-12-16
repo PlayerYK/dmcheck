@@ -103,9 +103,15 @@ func TestTokenRoutes(t *testing.T) {
 		if !strings.Contains(html, "https://example.org/contact?lang=en&amp;site=one") || strings.Contains(html, "/admin/") || strings.Contains(html, cfg.AdminKeySHA256) {
 			t.Fatal("incorrect public playground")
 		}
+		if !strings.Contains(html, "Only configured suffixes") || !strings.Contains(html, "Per-token request") {
+			t.Fatal("missing suffix or quota policy")
+		}
 	}
 
 	AppConfig.DeveloperAPI.PrivateBeta = true
+	AppConfig.DeveloperAPI.TLDs = []string{"*"}
+	AppConfig.DeveloperAPI.BatchOnly = true
+	AppConfig.DeveloperAPI.MaxBatch = 12
 	h = newHandler(nil, previewLimiter(), store)
 	for _, tt := range []struct{ path, language, notice string }{
 		{"/api.html", "", "private beta"},
@@ -121,6 +127,9 @@ func TestTokenRoutes(t *testing.T) {
 		res := httptest.NewRecorder()
 		h.ServeHTTP(res, req)
 		body := res.Body.String()
+		if !strings.Contains(body, "up to 12 domains per request. All suffixes are accepted. There are no per-token quotas.") {
+			t.Errorf("wrong live limits for %s", tt.path)
+		}
 		if res.Code != 200 || !strings.Contains(body, tt.notice) || !strings.Contains(body, "connect-src 'none'") || strings.Contains(body, "example.org/contact") || strings.Contains(body, "Contact the operator") || strings.Contains(body, "/admin/") || strings.Contains(body, "<!--API_") {
 			t.Errorf("unexpected private beta page for %s [%s]", tt.path, tt.language)
 		}

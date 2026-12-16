@@ -100,13 +100,11 @@ func newHandler(rdb *redis.Client, limiter *RateLimiter, store *tokenStore) http
 		preview := defaultResolver.handlePreview(rdb, limiter, AppConfig.InstantTLDs, AppConfig.InstantLive)
 		mux.Handle("/api/preview", http.NewCrossOriginProtection().Handler(limitConcurrent(8, preview)))
 	}
-	contact := ""
+	var liveAPI developerAPIConfig
 	if api := AppConfig.DeveloperAPI; api.enabled() && store != nil {
 		mux.Handle(developerAPIPath, http.NewCrossOriginProtection().Handler(defaultResolver.handleDeveloperAPI(api, store)))
 		mux.Handle("/admin/", adminRoutes(api.AdminKeySHA256, store))
-		if !api.PrivateBeta {
-			contact = api.Contact
-		}
+		liveAPI = api
 	}
 
 	staticFS, err := fs.Sub(staticFiles, "static")
@@ -115,7 +113,7 @@ func newHandler(rdb *redis.Client, limiter *RateLimiter, store *tokenStore) http
 	}
 	notices := buildLangPages(staticFS)
 	fileServer := http.FileServer(http.FS(staticFS))
-	mux.Handle("/", playgroundMiddleware(langMiddleware(fileServer), contact, notices))
+	mux.Handle("/", playgroundMiddleware(langMiddleware(fileServer), liveAPI, notices))
 
 	return canonicalHostMiddleware(limiter.Middleware(corsMiddleware(mux)))
 }

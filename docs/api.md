@@ -14,7 +14,11 @@ Web search and instant checks keep their own settings. Enabling the batch API ad
 
 ## 1. Enable the API
 
-Confirm that your sources permit batch API access for each suffix. `API_TLDS` matches exact suffixes. Allowing `uk` does not include `co.uk`. The examples use `com,net`.
+Confirm that your sources permit batch API access for the suffixes you enable. `API_TLDS` is independent of `INSTANT_TLDS`.
+
+- Leave `API_TLDS` empty to keep the API and token console disabled.
+- A comma-separated list such as `com,net` matches exact suffixes. Allowing `uk` does not include `co.uk`.
+- Only `API_TLDS=*` allows all syntactically valid suffixes, including multi-label suffixes such as `co.uk`. Mixing `*` with a list does not enable all suffixes. WHOIS and RDAP coverage varies, so a permitted name can still return `unknown`.
 
 Generate a separate admin key in a password manager and save it there. For example, use 64 random hexadecimal characters. Run the following command in an interactive terminal and paste the key at the hidden prompt. This step uses Python 3 to print just the digest setting.
 
@@ -49,7 +53,7 @@ Use HTTPS for remote access. Follow the [Nginx example](../deploy/dmcheck.nginx)
 ## 2. Issue a token
 
 1. Applicants contact you privately without creating an account. Open the [local console](http://localhost:3300/admin/tokens?lang=en) or `/admin/tokens` on your own site. Sign in with the original admin key. The digest is for server configuration only.
-2. Select **Create token** and enter a note of 1–80 characters, such as “Studio website”. Issue a separate token for each project so you can limit and revoke them independently.
+2. Select **Create token** and enter a note of 1–80 characters, such as “Studio website”. Issue a separate token for each project so you can revoke access independently.
 3. **The full token appears once.** Copy it and deliver it privately along with the site URL and allowed suffixes. If clipboard access is blocked, select and copy the text manually. Keep the admin key private.
 4. Identify a token by its note and final six characters. If you lose the response, check the list first. Revoke a token you could not save and issue a replacement. Revocation permanently blocks new calls with that token.
 
@@ -77,7 +81,10 @@ Check the note and ending of the test token, revoke it and repeat the command. E
 
 ## 4. Limits and troubleshooting
 
-Each token refills at 30 requests and 60 domains per minute by default, with bursts of 3 requests and 20 domains. Each token can have up to 3 requests in flight. An authenticated request consumes request capacity on admission, before body validation. A malformed request can therefore use request capacity. Each normalized name counts once per batch, and domain capacity is spent only when the upstream lookup starts.
+Every call requires a valid token. The JSON body can contain up to `API_MAX_BATCH` names before deduplication (default 20, range 1–20) and must fit within 8 KiB.
+
+- **Default (`API_BATCH_ONLY=false`)** — Each token refills at 30 requests and `API_DOMAINS_PER_MINUTE` domains per minute (default 60, range 1–60). Bursts allow 3 requests and one batch of domains. Each token can have up to 3 requests in flight. An authenticated request consumes request capacity before body validation. Each normalized name counts once per batch, and domain capacity is spent only when the upstream lookup starts.
+- **`API_BATCH_ONLY=true`** — This instance limits callers only by batch size. It disables the per-token request rate, domain quota and 3-request concurrency limit. Authentication, body size and the protections below still apply.
 
 A process handles up to 32 API HTTP requests at once. At most 4 batches can run upstream checks at once. While a manual web lookup is pending, the admission limit drops to 2 batches. Accepted batches continue. A batch runs up to 2 checks concurrently, with 2.5 seconds per item and 8 seconds for the batch. Explicit upstream throttling pauses new API lookups for 30 seconds. Limits are tracked in memory per process. There is no shared per-minute quota.
 
@@ -87,7 +94,7 @@ A process handles up to 32 API HTTP requests at once. At most 4 batches can run 
 | Admin sign-in returns 403 or 429 | For 403, check HTTPS, browser origin, proxy host and port. Each IP can make 5 failed attempts before throttling. One attempt recovers per minute |
 | Old entries are missing | Check the working directory and `API_DB_PATH`. A new path can create an empty database. Locate the original file before reissuing tokens |
 | API returns 401 | Check the issuing site, bearer header and revocation status. Admin keys cannot authorize lookups |
-| API returns 429 | The token has exhausted its request, domain or concurrency allowance. Wait the number of seconds in `Retry-After` |
+| API returns 429 | With `API_BATCH_ONLY=false`, the token has exhausted its request, domain or concurrency allowance. Wait the number of seconds in `Retry-After` |
 | API returns 503 | Capacity is full, an upstream requested a pause or storage is unavailable. Honor `Retry-After` and check storage and server logs if failures persist |
 | HTTP 200 contains `unknown` | Inspect each item's `error`. Correct invalid names and unsupported suffixes first. An inconclusive result does not imply availability |
 

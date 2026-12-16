@@ -72,8 +72,8 @@ type developerBatch struct {
 	remaining int
 }
 
-// Reserve the whole batch atomically but spend only when a lookup starts.
-// Other requests with the same Token cannot oversubscribe its allowance.
+// A nil budget skips Token quotas but still requires site capacity and
+// respects registry pauses. Reserve quota atomically and spend it on dispatch.
 func (l *developerLimits) admit(b *developerBudget, count int, manual bool) (*developerBatch, int, int) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
@@ -90,19 +90,23 @@ func (l *developerLimits) admit(b *developerBudget, count int, manual bool) (*de
 	if l.active >= capacity {
 		return nil, http.StatusServiceUnavailable, 5
 	}
-	if missing := float64(count+b.reserved) - b.domains.TokensAt(now); missing > 0 {
-		seconds := int(math.Ceil(missing / float64(b.domains.Limit())))
-		return nil, http.StatusTooManyRequests, max(1, seconds)
+	if b != nil {
+		if missing := float64(count+b.reserved) - b.domains.TokensAt(now); missing > 0 {
+			seconds := int(math.Ceil(missing / float64(b.domains.Limit())))
+			return nil, http.StatusTooManyRequests, max(1, seconds)
+		}
+		b.reserved += count
 	}
 	l.active++
-	b.reserved += count
 	return &developerBatch{limits: l, budget: b, remaining: count}, http.StatusOK, 0
 }
 
 func (b *developerBatch) finish() {
 	b.limits.mu.Lock()
 	b.limits.active--
-	b.budget.reserved -= b.remaining
+	if b.budget != nil {
+		b.budget.reserved -= b.remaining
+	}
 	b.limits.mu.Unlock()
 }
 
@@ -113,10 +117,12 @@ func (b *developerBatch) startLookup() bool {
 	if now.Before(b.limits.retryAt) {
 		return false
 	}
-	// Admission guaranteed enough tokens for every reservation.
-	b.budget.domains.AllowN(now, 1)
-	b.budget.reserved--
-	b.remaining--
+	if b.budget != nil {
+		// Admission guaranteed enough tokens for every reservation.
+		b.budget.domains.AllowN(now, 1)
+		b.budget.reserved--
+		b.remaining--
+	}
 	return true
 }
 
