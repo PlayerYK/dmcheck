@@ -117,8 +117,14 @@ func renderTemplate(tpl string, tr map[string]string, lang string) string {
 
 func replaceSEOPlaceholders(html, lang string) string {
 	path := languageHomePath(lang)
-	html = strings.ReplaceAll(html, "{{SITE_URL}}", AppConfig.SiteURL)
-	html = strings.ReplaceAll(html, "{{CANONICAL_URL}}", AppConfig.SiteURL+path)
+	base := siteBaseURL()
+	html = strings.ReplaceAll(html, "{{SITE_URL}}", escapeHTML(base))
+	html = strings.ReplaceAll(html, "{{CANONICAL_URL}}", escapeHTML(base+path))
+	// JSON-LD URLs already have quotes and literal path suffixes in the template.
+	encoded, _ := json.Marshal(base)
+	jsonBase := string(encoded[1 : len(encoded)-1])
+	html = strings.ReplaceAll(html, "{{JSON_SITE_URL}}", jsonBase)
+	html = strings.ReplaceAll(html, "{{JSON_CANONICAL_URL}}", jsonBase+path)
 	html = strings.ReplaceAll(html, "{{APP_VERSION}}", appVersion())
 	html = strings.ReplaceAll(html, "{{FAQ_URL}}", faqPath(lang))
 	return html
@@ -137,7 +143,7 @@ func faqPath(lang string) string {
 
 func renderFAQTemplate(tpl string, tr map[string]string, lang string) string {
 	page := renderTemplate(tpl, tr, lang)
-	origin := strings.TrimRight(AppConfig.SiteURL, "/")
+	origin := siteBaseURL()
 	var links, alternates strings.Builder
 	labels := map[string]string{
 		"en": "English", "zh": "中文", "ja": "日本語", "ko": "한국어", "es": "Español",

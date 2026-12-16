@@ -35,22 +35,22 @@
       "@graph": [
         {
           "@type": "Organization",
-          "@id": "{{SITE_URL}}/#organization",
+          "@id": "{{JSON_SITE_URL}}/#organization",
           "name": "dmcheck",
-          "url": "{{SITE_URL}}/",
-          "logo": "{{SITE_URL}}/android-chrome-512x512.png"
+          "url": "{{JSON_SITE_URL}}/",
+          "logo": "{{JSON_SITE_URL}}/android-chrome-512x512.png"
         },
         {
           "@type": "WebApplication",
-          "@id": "{{SITE_URL}}/#app",
+          "@id": "{{JSON_SITE_URL}}/#app",
           "name": "dmcheck",
-          "url": "{{CANONICAL_URL}}",
+          "url": "{{JSON_CANONICAL_URL}}",
           "applicationCategory": "UtilitiesApplication",
           "operatingSystem": "Any",
           "isAccessibleForFree": true,
           "description": "Free domain availability checks across 1,000+ domain extensions using WHOIS and RDAP, including multi-part suffixes such as .co.uk and .com.au.",
           "publisher": {
-            "@id": "{{SITE_URL}}/#organization"
+            "@id": "{{JSON_SITE_URL}}/#organization"
           }
         }
       ]

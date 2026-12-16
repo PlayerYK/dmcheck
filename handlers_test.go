@@ -151,6 +151,30 @@ func TestCacheRequiresObservationTime(t *testing.T) {
 	}
 }
 
+func TestRegisteredCacheTTLUpperBound(t *testing.T) {
+	oldConfig := AppConfig
+	t.Cleanup(func() { AppConfig = oldConfig })
+	now := time.Date(2026, 5, 14, 12, 0, 0, 0, time.UTC)
+	AppConfig.RegisteredCacheTTL = 10 * time.Minute
+	for _, expires := range []string{
+		"", "invalid",
+		now.Add(12 * time.Hour).Format(time.RFC3339),
+		now.Add(24*time.Hour + time.Minute).Format(time.RFC3339),
+		now.Add(48 * time.Hour).Format(time.RFC3339),
+	} {
+		row := DomainResult{Status: "registered", CheckedAt: now.Format(time.RFC3339), Expires: expires}
+		if ttl, ok := cacheTTL(row, now); !ok || ttl != AppConfig.RegisteredCacheTTL {
+			t.Errorf("expires %q: ttl %v, cacheable %v", expires, ttl, ok)
+		}
+	}
+	for _, status := range []string{"reserved", "registered"} {
+		AppConfig.RegisteredCacheTTL = time.Microsecond
+		if _, ok := cacheTTL(DomainResult{Status: status, CheckedAt: now.Format(time.RFC3339)}, now); ok {
+			t.Errorf("TTL below Redis precision must not be rounded up for %s", status)
+		}
+	}
+}
+
 func TestAvailableCacheTTLCanBeEnabled(t *testing.T) {
 	oldConfig := AppConfig
 	defer func() { AppConfig = oldConfig }()

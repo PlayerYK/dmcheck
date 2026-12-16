@@ -6,7 +6,7 @@
 
 | 入口 | 默认关闭 | 开放后 |
 | --- | --- | --- |
-| `/api.html` | 可离线模拟 | 仍是模拟。配置有效的 `API_CONTACT` 后显示联系链接 |
+| `/api.html` | 可离线模拟 | 仍是模拟。仅在关闭内测模式且 `API_CONTACT` 有效时显示联系链接 |
 | `/admin/tokens` | 404 | 站长用管理员密钥进入，生成、查看记录或撤销 Token |
 | `POST /api/v1/check` | 404 | 调用方每次发送本站签发的 Bearer Token |
 
@@ -108,6 +108,8 @@ printf 'Authorization: Bearer %s\n' "$DMCHECK_API_KEY" | \
 | HTTP 200 但有 `unknown` | 根据每项 `error` 排查。先修正无效域名和未开放的后缀，无法判定的结果不能当作可注册 |
 
 ## 5. 保留记录与升级
+
+**从 V1.0 升级**　该版本没有开发者 API，也没有需要迁移的 Token。按[服务器升级步骤](../README.zh-CN.md#upgrade-v1-0)更新即可，API 默认保持关闭。下文的旧版迁移仅适用于曾使用过相应配置的中间版本。
 
 - **存储**　内嵌 SQLite 无需另装数据库服务。相对路径按工作目录解析，使用[随附服务文件](../deploy/dmcheck.service)时默认是 `/opt/dmcheck/data/dmcheck-tokens.sqlite`。使用服务用户可写的私有持久化目录，避开 `static/`、`adminui/` 和 `config/`。数据库须为普通文件，建议权限 `0600`。符号链接、组或其他用户有权限的文件会被拒绝。
 - **备份**　数据库保存 Token 和签发请求标识的摘要、编号、备注、尾号及时间记录。请保护备份。恢复旧备份可能使后来撤销的 Token 重新有效，恢复对外访问前请核对撤销记录。

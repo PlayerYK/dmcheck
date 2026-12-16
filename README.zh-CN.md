@@ -1,8 +1,10 @@
 # dmcheck
 
-[English](README.md) · 简体中文
+[English](README.md) · 简体中文 · [更新日志](CHANGELOG.md) · [从 V1.0 升级](#upgrade-v1-0)
 
 **[dmcheck](https://dmcheck.app)** 是可自部署的开源域名查询工具。输入一个关键词即可同时检查多个后缀，也可以在自己的站点开放批量查询 API。
+
+自部署时，即时预查、注册商比价和开发者 API **默认关闭**，站长可分别开启。dmcheck.app 官方 API 仍在内测。
 
 [快速开始](#快速开始) · [API 调用示例](#自部署批量-api) · [站长指南](docs/api.zh-CN.md) · [环境变量](#环境变量) · [部署](#部署)
 
@@ -33,7 +35,7 @@ Go 服务使用注册局 WHOIS 和 IANA 引导的 RDAP，预置了 83 个后缀�
 go run .
 ```
 
-打开[本机首页](http://localhost:3300/zh/) 或 [API 示例页](http://localhost:3300/api.html)。默认端口为 `3300`。程序直接读取进程环境变量，`go run .` 不会自动载入 `.env`。
+打开[本机首页](http://localhost:3300/zh/)或 [API 示例页](http://localhost:3300/zh/api.html)。默认端口为 `3300`。程序直接读取进程环境变量，`go run .` 不会自动载入 `.env`。
 
 ### 构建
 
@@ -41,6 +43,8 @@ go run .
 go build -o dmcheck .
 ./dmcheck
 ```
+
+从 v1.1.0 源码压缩包构建时，如果缺少 Git 信息，可运行 `APP_VERSION=v1.1.0 ./dmcheck`，或在服务环境变量中设置 `APP_VERSION=v1.1.0`，固定首页 `app-version` 元数据中的版本号。
 
 ### 本地测试
 
@@ -52,7 +56,7 @@ go test -run '^$' -bench '^BenchmarkSearch$' -benchtime=1x .
 
 基准测试对比当前版本的完整查询、轻量查询和优先查询 `.net` 的轻量模式。测试使用默认后缀列表、实际调度逻辑和模拟的 WHOIS、RDAP 响应，分别报告首条确定状态、`.net` 结果、整批完成的毫秒数及上游调用次数。计时不含 HTTP、Redis 和浏览器渲染。
 
-网页向 `/api/search` 发送 `mode=summary` 开启轻量查询。可选参数 `priority=net` 只会优先调度本批已有的后缀。JSON 保持请求顺序，SSE 每个域名返回一次，正常结束时发送 `done` 事件。不传 `mode` 时沿用完整查询。
+网页向 `/api/search` 发送 `mode=summary` 开启轻量查询。可选参数 `priority=net` 只会优先调度本批已有的后缀。JSON 保持请求顺序，SSE 每个域名返回一次，正常结束时发送 `done` 事件。不传 `mode` 时执行完整查询。即使命中已注册域名的摘要缓存，也会继续向上游查询注册商、域名服务器等详情。
 
 ### 网页查询限制
 
@@ -98,7 +102,7 @@ unset DMCHECK_API_KEY
 - 每个 Token 默认每分钟补充 30 次请求和 60 个域名，突发容量为 3 次请求和一批域名，最多同时处理 3 次请求。设置 `API_BATCH_ONLY=true` 后，本实例对所有调用方取消上述按 Token 计算的限制，仍保留每批数量上限、鉴权、超时和过载保护。
 - 缺少、无效或已撤销的 Token 返回 401。单个 Token 触发限流返回 429。并发已满或 Token 存储暂不可用时返回 503。遇到 429 或 503，请按 `Retry-After` 指定的秒数等待。
 
-**旧版升级**　`API_ANONYMOUS` 和 `API_TOKEN_SHA256` 已停用。请按[迁移步骤](docs/api.zh-CN.md#5-保留记录与升级)为原调用者重新发放 Token。
+**旧版升级**　V1.0 没有开发者 API，无需迁移 Token。当前版本忽略 `API_ANONYMOUS` 和 `API_TOKEN_SHA256`。曾在中间版本使用这两项设置之一的站点，请按[迁移步骤](docs/api.zh-CN.md#5-保留记录与升级)重新发放 Token。
 
 ### 配置文件
 
@@ -110,7 +114,7 @@ unset DMCHECK_API_KEY
 
 ### 注册商跳转和价格比价
 
-自部署默认只查询域名可用性。设置 `REGISTRAR_PRICES_ENABLED=true` 后，可注册域名会附带 `registration_options`。比价采用后缀参考价，按首年注册价从低到高排序。没有报价的后缀会显示注册商跳转链接。最终价格和注册条件以注册商为准。
+设置 `REGISTRAR_PRICES_ENABLED=true` 后，可注册域名会附带 `registration_options`。报价来自手动更新的价格表，按首年注册价从低到高排序，仅供参考。没有报价的后缀会显示注册商跳转链接。最终可注册状态、价格和注册条件以注册商为准。
 
 `config/registrar-prices.json` 的 2026-11-06 快照包含 6 个注册商渠道，其中 4 家提供报价，共覆盖 1,183 个后缀，包括 497 个多段后缀。
 
@@ -139,7 +143,9 @@ node scripts/update-registrar-prices.mjs --dry-run
 
 可参考[配置示例](deploy/dmcheck.env.example)。`RATE_LIMIT` 和 `RATE_BURST` 用于网页搜索和详情。即时查询和开发者 API 各自独立计量。
 
-使用 systemd 部署时，建议把覆盖项集中放在服务器侧文件 `/opt/dmcheck/dmcheck.env` 里。仓库提供的 `deploy/dmcheck.service` 会通过 `EnvironmentFile` 加载它。这个文件不会提交到仓库，也不会被 GitHub Actions 自动部署；请在服务器上创建一次，或把本地私有副本安全复制过去。
+使用 systemd 部署时，把自定义配置放在服务器的 `/opt/dmcheck/dmcheck.env` 中。仓库提供的 `deploy/dmcheck.service` 会通过 `EnvironmentFile` 加载它。此文件只需在服务器上创建一次，请勿提交到仓库。GitHub Actions 不会覆盖它。
+
+Redis 缓存时长设置对新写入的结果生效。调短缓存时长后，已有且带有效 `checked_at` 的记录仍按原时间到期。服务会忽略 V1.0 中缺少该核验时间的缓存记录。
 
 | 变量 | 默认值 | 说明 |
 | ---- | ------ | ---- |
@@ -158,18 +164,19 @@ node scripts/update-registrar-prices.mjs --dry-run
 | `API_BATCH_ONLY` | `false` | 对所有 API 调用方取消单个 Token 的请求速率、域名额度和并发限制 |
 | `API_MAX_BATCH` | `20` | 每批原始输入数量上限，1–20。按 Token 限流时也用作域名突发容量 |
 | `API_DOMAINS_PER_MINUTE` | `60` | 单个 Token 每分钟补充的域名额度，1–60。仅在 `API_BATCH_ONLY=false` 时生效 |
-| `AVAILABLE_CACHE_TTL` | `0` | 可注册域名结果缓存时间；`0` 表示禁用可注册结果缓存 |
-| `REGISTERED_CACHE_TTL` | `2160h` | 已注册/保留域名的最大缓存时间；到期前会刷新已注册域名 |
-| `CACHE_TTL` | （空） | `AVAILABLE_CACHE_TTL` 的旧版别名 |
+| `AVAILABLE_CACHE_TTL` | `0` | 可注册域名的缓存时长。`0` 表示不缓存这类结果 |
+| `REGISTERED_CACHE_TTL` | `2160h` | 已注册和保留域名的缓存时长上限，默认为 90 天。即使上限低于 1 小时也会生效。`0` 关闭这两类缓存 |
+| `CACHE_TTL` | （空） | 仅在未设置 `AVAILABLE_CACHE_TTL` 时作为可注册域名的缓存时长 |
 | `REGISTRAR_PRICES_ENABLED` | `false` | 从 `config/registrar-prices.json` 启用注册商跳转和价格比价 |
 | `GA_ID` | （空） | Google Analytics Measurement ID；留空表示禁用 |
-| `SITE_URL` | `https://dmcheck.app` | 用于渲染 SEO metadata 的 canonical 站点地址 |
+| `SITE_URL` | `https://dmcheck.app` | 公开站点地址，用于页面规范链接（含 `/privacy.html` 和 `/tos.html`）、`/robots.txt` 和 `/sitemap.xml` |
 | `APP_VERSION` | 构建信息 | 可选固定版本号，写入 `app-version` 元数据；留空时使用构建/git metadata |
 
 ## 项目结构
 
 ```text
 ├── main.go              # 入口、路由和中间件
+├── seo.go               # 站点地址、robots.txt、站点地图和法律页面
 ├── lookup.go            # 查询调度、请求合并和取消
 ├── whois.go             # WHOIS 查询与解析
 ├── rdap.go              # RDAP 引导和查询
@@ -182,6 +189,7 @@ node scripts/update-registrar-prices.mjs --dry-run
 ├── token_admin.go       # 站长会话、签发与撤销
 ├── token_store.go       # SQLite 持久化
 ├── adminui/             # 站长管理页
+├── CHANGELOG.md         # 中英文更新日志
 ├── docs/                # 中英文 API 站长指南
 ├── config.go            # 配置和环境变量加载
 ├── config/
@@ -210,6 +218,28 @@ node scripts/update-registrar-prices.mjs --dry-run
 ```
 
 ## 部署
+
+<a id="upgrade-v1-0"></a>
+
+### 从 V1.0 升级到 v1.1.0
+
+**V1.0 的 systemd 服务文件不会读取 `/opt/dmcheck/dmcheck.env`。** GitHub Actions 只替换二进制文件并重启服务。即使使用自动部署，也要在服务器上更新服务配置。
+
+1. 备份当前程序和配置，保留 `data/` 目录及 `config/` 下的自定义文件。运行 `sudo systemctl cat dmcheck`，检查服务文件和通过 `systemctl edit` 添加的覆盖配置。
+2. 保留已有的 `/opt/dmcheck/dmcheck.env`。如果文件不存在，按[示例](deploy/dmcheck.env.example)创建，权限设为 `0600`。将原有 `Environment=` 中的端口、Redis 地址、限流等自定义值按 `KEY=value` 格式合并进去。`SITE_URL` 填写自己的公开站点地址，例如 `https://example.org`。
+3. 检查 Redis 缓存时长。V1.0 统一使用 `CACHE_TTL`（默认 `5m`）。升级后该项只控制可注册域名。显式设置的 `AVAILABLE_CACHE_TTL` 优先，模板中为 `0`（关闭）。已注册和保留域名改用 `REGISTERED_CACHE_TTL`（默认上限 `2160h`，即 90 天）。若原来设置了 `CACHE_TTL=10m`，要保留各类结果的 10 分钟上限，请将两个新变量都设为 `10m`。
+4. 参照[新版服务文件](deploy/dmcheck.service)，在现有服务文件或覆盖配置的 `[Service]` 段中加入 `EnvironmentFile=-/opt/dmcheck/dmcheck.env`。移除已迁入环境变量文件的重复 `Environment=` 项，保留其余服务设置。
+
+手动升级时，先为服务器构建 v1.1.0，将可执行文件上传为 `/opt/dmcheck/dmcheck.new` 并确保有执行权限。然后在 VPS 上运行以下命令。若 GitHub Actions 已部署新版程序，跳过第一行。
+
+```bash
+sudo mv /opt/dmcheck/dmcheck.new /opt/dmcheck/dmcheck
+sudo systemctl daemon-reload
+sudo systemctl restart dmcheck
+sudo systemctl is-active dmcheck
+```
+
+访问首页，并确认 `/robots.txt` 中的站点地图链接指向自己的域名。
 
 ### 1. VPS 前置要求
 
@@ -276,11 +306,11 @@ sudo certbot --nginx -d dmcheck.app -d www.dmcheck.app
 | `VPS_USER` | `deployer` |
 | `VPS_SSH_KEY` | SSH 私钥 |
 
-[发布工作流](.github/workflows/deploy.yml)只上传 `linux/amd64` 二进制并重启服务。`/opt/dmcheck/dmcheck.env` 和默认数据库 `/opt/dmcheck/data/dmcheck-tokens.sqlite` 均由站长在服务器上管理。重启后站长需重新验证，原有 Token 和撤销记录随数据库保留。
+[部署工作流](.github/workflows/deploy.yml)只上传 `linux/amd64` 二进制文件并重启服务。systemd 服务文件、`/opt/dmcheck/dmcheck.env` 和默认数据库 `/opt/dmcheck/data/dmcheck-tokens.sqlite` 均由站长在服务器上管理。重启后站长需重新验证，原有 Token 和撤销记录随数据库保留。
 
 ### 5. VPS 环境变量
 
-将示例中的 `SITE_URL` 换成自己的站点地址。以下示例不启用 API。如需开放 API，请按[站长指南](docs/api.zh-CN.md)在同一文件中加入 API 设置。
+将示例中的 `SITE_URL` 换成自己的站点地址。以下示例启用比价，保持 API 关闭。如需开放 API，请按[站长指南](docs/api.zh-CN.md)在同一文件中加入 API 设置。
 
 ```bash
 sudo nano /opt/dmcheck/dmcheck.env

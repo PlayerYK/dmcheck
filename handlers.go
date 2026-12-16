@@ -217,7 +217,7 @@ func (resolver *domainResolver) search(ctx context.Context, rdb *redis.Client, d
 
 	// Read the whole set in one round trip. Priority only reorders a member
 	// of this batch, never introduces a new domain or changes JSON order.
-	cached := loadResults(ctx, rdb, domains)
+	cached := loadResultsForMode(ctx, rdb, domains, summary)
 	misses := make([]int, 0, len(domains))
 	for i, domain := range domains {
 		if hit, ok := cached.hits[domain]; ok {
@@ -334,8 +334,8 @@ const cacheTimeout = 150 * time.Millisecond
 
 var cacheWriters = make(chan struct{}, maxBatchLookups)
 
-// Keep the old bytes of invalid entries only for the lifetime of the batch.
-// This lets a verified result repair an old key without racing newer writes.
+// Keep the old bytes of entries requiring a refresh only for this batch.
+// A live result can then repair or invalidate a key without racing newer writes.
 type resultCache struct {
 	rdb   *redis.Client
 	hits  map[string]DomainResult
@@ -347,6 +347,10 @@ func readCache(ctx context.Context, rdb *redis.Client, domains []string) map[str
 }
 
 func loadResults(ctx context.Context, rdb *redis.Client, domains []string) resultCache {
+	return loadResultsForMode(ctx, rdb, domains, true)
+}
+
+func loadResultsForMode(ctx context.Context, rdb *redis.Client, domains []string, summary bool) resultCache {
 	if rdb == nil || len(domains) == 0 {
 		return resultCache{}
 	}
@@ -371,9 +375,12 @@ func loadResults(ctx context.Context, rdb *redis.Client, domains []string) resul
 		if json.Unmarshal([]byte(raw), &result) != nil || result.Domain != domains[i] {
 			continue
 		}
-		if _, ok := cacheTTL(result, now); ok {
+		// Redis stores summaries only. A full search needs live registrar
+		// and nameserver data even when a registration summary is fresh.
+		refresh := !summary && result.Status == "registered"
+		if _, ok := cacheTTL(result, now); ok && !refresh {
 			cache.hits[result.Domain] = result
-		} else if !validCheckTime(result.CheckedAt, now) {
+		} else if refresh || !validCheckTime(result.CheckedAt, now) {
 			if cache.stale == nil {
 				cache.stale = make(map[string]string)
 			}
@@ -403,7 +410,7 @@ func (cache resultCache) store(ctx context.Context, result DomainResult, summary
 	var err error
 	if !save {
 		// An available result is not stored by default. Remove only the
-		// exact legacy entry that this live result contradicts.
+		// exact entry that this live result contradicts.
 		err = cache.rdb.Eval(ctx, `
 			if redis.call('GET', KEYS[1]) == ARGV[1] then
 				return redis.call('DEL', KEYS[1])
@@ -457,40 +464,24 @@ func cacheTTL(result DomainResult, now time.Time) (time.Duration, bool) {
 			return 0, false
 		}
 		return AppConfig.AvailableCacheTTL, true
-	case "reserved":
-		if AppConfig.RegisteredCacheTTL <= 0 {
-			return 0, false
-		}
-		return AppConfig.RegisteredCacheTTL, true
-	case "registered":
-		if AppConfig.RegisteredCacheTTL <= 0 {
-			return 0, false
-		}
+	case "registered", "reserved":
 		ttl := AppConfig.RegisteredCacheTTL
-		if result.Expires == "" {
-			if ttl > 24*time.Hour {
-				ttl = 24 * time.Hour
-			}
+		// go-redis rounds positive sub-millisecond TTLs up to one millisecond.
+		if ttl < time.Millisecond {
+			return 0, false
+		}
+		if result.Status == "reserved" {
 			return ttl, true
+		}
+		if result.Expires == "" {
+			return min(ttl, 24*time.Hour), true
 		}
 		expiresAt, err := time.Parse(time.RFC3339, result.Expires)
 		if err != nil {
-			if ttl > 24*time.Hour {
-				ttl = 24 * time.Hour
-			}
-			return ttl, true
+			return min(ttl, 24*time.Hour), true
 		}
-		untilRefresh := expiresAt.Sub(now) - 24*time.Hour
-		if untilRefresh <= 0 {
-			return time.Hour, true
-		}
-		if untilRefresh < ttl {
-			ttl = untilRefresh
-		}
-		if ttl < time.Hour {
-			ttl = time.Hour
-		}
-		return ttl, true
+		untilRefresh := expiresAt.Add(-24 * time.Hour).Sub(now)
+		return min(ttl, max(time.Hour, untilRefresh)), true
 	default:
 		return 0, false
 	}

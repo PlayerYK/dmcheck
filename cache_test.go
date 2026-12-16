@@ -107,6 +107,93 @@ func TestSummaryPreservesCacheCheckTime(t *testing.T) {
 	})
 }
 
+func TestFullSearchRefreshesCachedRegistration(t *testing.T) {
+	oldConfig := AppConfig
+	t.Cleanup(func() { AppConfig = oldConfig })
+	AppConfig.RegisteredCacheTTL = 10 * time.Minute
+	r := localResolver(t)
+	lookup := r.whois
+	r.whois = func(ctx context.Context, domain, server string, timeout time.Duration) (string, error) {
+		raw, err := lookup(ctx, domain, server, timeout)
+		if server == "registrar" {
+			raw += "\nName Server: ns.test\nDomain Status: active"
+		}
+		return raw, err
+	}
+	stamp := time.Now().Add(-time.Minute).UTC().Format(time.RFC3339)
+	cached := `{"domain":"example.com","status":"registered","checked_at":"` + stamp + `"}`
+	var writes int
+	rdb := fakeCache(t, func(_ context.Context, cmd redis.Cmder) error {
+		args := cmd.Args()
+		switch cmd.Name() {
+		case "mget":
+			cmd.(*redis.SliceCmd).SetVal([]any{cached})
+		case "eval":
+			if len(args) != 7 || args[3] != "dq:example.com" || args[4] != cached ||
+				args[6] != AppConfig.RegisteredCacheTTL.Milliseconds() {
+				t.Errorf("expected conditional refresh: %v", args)
+				return nil
+			}
+			cached = string(args[5].([]byte))
+			writes++
+		default:
+			t.Errorf("unexpected command: %v", args)
+		}
+		return nil
+	})
+	search := r.handleSearch(rdb)
+	for i, query := range []string{"&mode=summary", "", "&stream=true"} {
+		w := httptest.NewRecorder()
+		search(w, httptest.NewRequest("GET", "/api/search?keyword=example.com"+query, nil))
+		var rows []DomainResult
+		body := w.Body.String()
+		if query == "&stream=true" {
+			line, _, _ := strings.Cut(body, "\n")
+			body = "[" + strings.TrimPrefix(line, "data: ") + "]"
+		}
+		if w.Code != 200 || json.Unmarshal([]byte(body), &rows) != nil || len(rows) != 1 || writes != i {
+			t.Fatalf("%q: response %d %s, writes %d", query, w.Code, body, writes)
+		}
+		row := rows[0]
+		if query == "&mode=summary" {
+			if row.CheckedAt != stamp || row.Registrar != "" {
+				t.Fatalf("expected cached summary, got %+v", row)
+			}
+			continue
+		}
+		if row.Registrar != "Example Registrar" || !reflect.DeepEqual(row.Nameservers, []string{"ns.test"}) ||
+			!reflect.DeepEqual(row.DomainStatus, []string{"active"}) || row.RawWhois != "" {
+			t.Fatalf("expected full search fields, got %+v", row)
+		}
+		want, err := json.Marshal(row.summary())
+		if err != nil || cached != string(want) {
+			t.Fatalf("expected only summary in cache: %s", cached)
+		}
+	}
+}
+
+func TestFullSearchInvalidatesContradictedRegistration(t *testing.T) {
+	old := `{"domain":"example.io","status":"registered","checked_at":"` + checkedNow() + `"}`
+	var removed bool
+	rdb := fakeCache(t, func(_ context.Context, cmd redis.Cmder) error {
+		args := cmd.Args()
+		switch cmd.Name() {
+		case "mget":
+			cmd.(*redis.SliceCmd).SetVal([]any{old})
+		case "eval":
+			removed = len(args) == 5 && args[3] == "dq:example.io" && args[4] == old && strings.Contains(args[1].(string), "'DEL'")
+		default:
+			t.Errorf("unexpected command: %v", args)
+		}
+		return nil
+	})
+	w := httptest.NewRecorder()
+	localResolver(t).handleSearch(rdb)(w, httptest.NewRequest("GET", "/api/search?keyword=example.io", nil))
+	if !removed || !strings.Contains(w.Body.String(), `"status":"available"`) {
+		t.Fatalf("conditional eviction %v, response %s", removed, w.Body)
+	}
+}
+
 func TestLiveAvailableInvalidatesRegistration(t *testing.T) {
 	r := localResolver(t)
 	invalidations := 0

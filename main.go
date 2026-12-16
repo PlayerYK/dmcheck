@@ -7,7 +7,6 @@ import (
 	"log"
 	"net"
 	"net/http"
-	"net/url"
 	"os/signal"
 	"strings"
 	"syscall"
@@ -112,15 +111,15 @@ func newHandler(rdb *redis.Client, limiter *RateLimiter, store *tokenStore) http
 		log.Fatal(err)
 	}
 	notices := buildLangPages(staticFS)
-	fileServer := http.FileServer(http.FS(staticFS))
+	fileServer := siteFileServer(staticFS)
 	mux.Handle("/", playgroundMiddleware(langMiddleware(fileServer), liveAPI, notices))
 
 	return canonicalHostMiddleware(limiter.Middleware(corsMiddleware(mux)))
 }
 
 func canonicalHostMiddleware(next http.Handler) http.Handler {
-	canonical, err := url.Parse(AppConfig.SiteURL)
-	if err != nil || (canonical.Scheme != "https" && canonical.Scheme != "http") || canonical.Hostname() == "" || canonical.User != nil {
+	canonical := configuredSiteURL()
+	if canonical == nil {
 		return next
 	}
 	canonicalHostname := strings.ToLower(strings.TrimSuffix(canonical.Hostname(), "."))

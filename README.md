@@ -1,8 +1,10 @@
 # dmcheck
 
-English · [简体中文](README.zh-CN.md)
+English · [简体中文](README.zh-CN.md) · [Release notes](CHANGELOG.md) · [Upgrade from V1.0](#upgrade-v1-0)
 
 **[dmcheck](https://dmcheck.app)** is an open-source domain availability checker. Search many suffixes with one keyword or host a batch API on your own server.
+
+Self-hosted sites can enable instant checks, registrar price comparisons and the developer API independently. **All three are off by default.** The hosted API on dmcheck.app remains in private beta.
 
 [Quick start](#quick-start) · [API example](#self-hosted-batch-api) · [Operator guide](docs/api.md) · [Environment variables](#environment-variables) · [Deployment](#deployment)
 
@@ -42,6 +44,8 @@ go build -o dmcheck .
 ./dmcheck
 ```
 
+If you build from the v1.1.0 source archive without Git metadata, run `APP_VERSION=v1.1.0 ./dmcheck` or set `APP_VERSION=v1.1.0` in the service environment to pin the home page’s `app-version` metadata.
+
 ### Local tests
 
 ```bash
@@ -52,7 +56,7 @@ go test -run '^$' -bench '^BenchmarkSearch$' -benchtime=1x .
 
 The benchmark compares full lookups, summaries, and summaries that prioritize `.net` on the current build. It uses the default suffix list, real scheduling, and simulated WHOIS and RDAP responses. It reports milliseconds to the first confirmed status, the `.net` result, and batch completion, plus the number of upstream calls. HTTP, Redis, and browser rendering are excluded.
 
-The web client sends `mode=summary` to `/api/search`. An optional `priority=net` moves a suffix already in the batch to the front of the queue. JSON keeps the requested order. SSE sends each result once and ends with a `done` event. Omit `mode` for the full lookup path.
+The web client sends `mode=summary` to `/api/search`. An optional `priority=net` moves a suffix already in the batch to the front of the queue. JSON keeps the requested order. SSE sends each result once and ends with a `done` event. Omit `mode` for a full lookup. Even when Redis has a registration summary, a full lookup fetches details such as the registrar and nameservers from the source.
 
 ### Web lookup limits
 
@@ -98,7 +102,7 @@ unset DMCHECK_API_KEY
 - By default, each token refills at 30 requests and 60 domains per minute, with bursts of 3 requests and one batch of domains. Up to 3 requests can run concurrently per token. `API_BATCH_ONLY=true` removes these per-token limits for all callers on this instance. Batch size, authentication, timeouts and overload protection still apply.
 - Missing, invalid or revoked tokens return 401. A token hitting its limits returns 429. The API returns 503 when capacity is full or the token store is unavailable. For 429 and 503, wait the number of seconds in `Retry-After`.
 
-**Upgrading** — `API_ANONYMOUS` and `API_TOKEN_SHA256` are ignored. Issue fresh tokens to existing callers. See [upgrades and rollback](docs/api.md#5-persistence-and-upgrades).
+**Upgrading** — V1.0 had no developer API or tokens to migrate. The server ignores `API_ANONYMOUS` and `API_TOKEN_SHA256`. If you used either setting in an interim build, follow the [migration guide](docs/api.md#5-persistence-and-upgrades) to issue new tokens.
 
 ### Config files
 
@@ -110,7 +114,7 @@ unset DMCHECK_API_KEY
 
 ### Registrar links and price comparison
 
-Self-hosted installations start in availability-only mode. Set `REGISTRAR_PRICES_ENABLED=true` to include `registration_options` for available names. The comparison uses reference prices by suffix, sorted by first-year registration price. For suffixes without quotes, dmcheck shows registrar links. Confirm the final price and registration terms with the registrar.
+Set `REGISTRAR_PRICES_ENABLED=true` to include `registration_options` for available names. Prices come from a manually updated snapshot, sorted by first-year registration price. They are estimates only. For suffixes without quotes, dmcheck shows registrar links. Confirm availability, final prices and terms with the registrar.
 
 The 2026-11-06 snapshot in `config/registrar-prices.json` has 6 registrar channels. Four provide prices across 1,183 suffixes, including 497 multi-label suffixes.
 
@@ -139,7 +143,9 @@ node scripts/update-registrar-prices.mjs --dry-run
 
 See the [example configuration](deploy/dmcheck.env.example). `RATE_LIMIT` and `RATE_BURST` apply to web search and details. Instant checks and the developer API have independent limits.
 
-For systemd deployments, keep overrides in one server-side file: `/opt/dmcheck/dmcheck.env`. The provided `deploy/dmcheck.service` loads it through `EnvironmentFile`. This file is not committed or deployed by GitHub Actions, so create it once on the server or copy a local private copy securely.
+For systemd deployments, keep overrides in `/opt/dmcheck/dmcheck.env`. The provided `deploy/dmcheck.service` loads it through `EnvironmentFile`. Create the file once on the server and keep it out of Git. GitHub Actions leaves it untouched.
+
+Redis lifetimes apply to new writes. Shortening a TTL leaves the original expiration time on existing entries with a valid `checked_at`. The service ignores V1.0 entries that lack this timestamp.
 
 | Variable     | Default          | Description                                                  |
 | ------------ | ---------------- | ------------------------------------------------------------ |
@@ -158,18 +164,19 @@ For systemd deployments, keep overrides in one server-side file: `/opt/dmcheck/d
 | `API_BATCH_ONLY` | `false` | Disable per-token request rate, domain quota and concurrency limits for all API callers |
 | `API_MAX_BATCH` | `20` | Raw input count limit, 1–20. Also sets the domain burst when per-token limits are active |
 | `API_DOMAINS_PER_MINUTE` | `60` | Per-token domain refill rate, 1–60. Applies when `API_BATCH_ONLY=false` |
-| `AVAILABLE_CACHE_TTL` | `0`              | Cache TTL for available domains; `0` disables available-result caching |
-| `REGISTERED_CACHE_TTL` | `2160h`          | Max cache TTL for registered/reserved domains; registered domains are refreshed before expiry |
-| `CACHE_TTL`  | (empty)          | Legacy alias for `AVAILABLE_CACHE_TTL`                       |
+| `AVAILABLE_CACHE_TTL` | `0` | Cache lifetime for available domains. `0` disables caching for these results |
+| `REGISTERED_CACHE_TTL` | `2160h` | Maximum lifetime for registered and reserved results (90 days by default). Even limits under an hour apply. `0` disables caching for both |
+| `CACHE_TTL` | (empty) | Legacy fallback for `AVAILABLE_CACHE_TTL` only |
 | `REGISTRAR_PRICES_ENABLED` | `false`          | Enables registrar links and price comparison from `config/registrar-prices.json` |
 | `GA_ID`      | (empty)          | Google Analytics Measurement ID (omit to disable)            |
-| `SITE_URL`   | `https://dmcheck.app` | Canonical site URL used in rendered SEO metadata             |
+| `SITE_URL` | `https://dmcheck.app` | Public site origin for canonical links (including `/privacy.html` and `/tos.html`), `/robots.txt` and `/sitemap.xml` |
 | `APP_VERSION` | build metadata  | Optional fixed version string in the `app-version` meta tag. Defaults to build/git metadata |
 
 ## Project Structure
 
 ```
 ├── main.go              # Entry point, routing, middleware
+├── seo.go               # Site URL, robots.txt, sitemap and legal pages
 ├── lookup.go            # Scheduling, shared lookups, and cancellation
 ├── whois.go             # WHOIS queries and parsing
 ├── rdap.go              # RDAP bootstrap and queries
@@ -182,6 +189,7 @@ For systemd deployments, keep overrides in one server-side file: `/opt/dmcheck/d
 ├── token_admin.go       # Operator sessions, token issuance and revocation
 ├── token_store.go       # SQLite persistence
 ├── adminui/             # Token management console
+├── CHANGELOG.md         # Release notes in English and Chinese
 ├── docs/                # Operator guides in English and Chinese
 ├── config.go            # Configuration and environment loading
 ├── config/
@@ -211,6 +219,28 @@ For systemd deployments, keep overrides in one server-side file: `/opt/dmcheck/d
 
 ## Deployment
 
+<a id="upgrade-v1-0"></a>
+
+### Upgrade from V1.0 to v1.1.0
+
+**The V1.0 systemd unit does not read `/opt/dmcheck/dmcheck.env`.** GitHub Actions only replaces the binary and restarts the service. Update the unit on the server even if you use automatic deployment.
+
+1. Back up the current binary and configuration. Keep `data/` and any custom files in `config/`. Run `sudo systemctl cat dmcheck` to review the unit and any drop-ins created with `systemctl edit`.
+2. Keep the existing `/opt/dmcheck/dmcheck.env`. If missing, create it from the [example](deploy/dmcheck.env.example) with mode `0600`. Merge custom `Environment=` entries as plain `KEY=value` lines, including port, Redis and rate limits. Set `SITE_URL` to your public origin, for example `https://example.org`.
+3. Review Redis settings. V1.0 used one `CACHE_TTL` (default `5m`). It now covers only available names. An explicit `AVAILABLE_CACHE_TTL` takes precedence, and the template sets it to `0` (off). Registered and reserved names use `REGISTERED_CACHE_TTL` (default maximum `2160h`, or 90 days). To keep a previous `10m` limit for both groups, set both new variables to `10m`.
+4. Update the [systemd unit](deploy/dmcheck.service) by adding `EnvironmentFile=-/opt/dmcheck/dmcheck.env` under `[Service]` in the installed unit or a drop-in. Remove duplicate `Environment=` entries after moving them. Preserve other service settings.
+
+For a manual upgrade, build the v1.1.0 binary for your server and upload it as `/opt/dmcheck/dmcheck.new` with execute permission. Run the following on the VPS. If GitHub Actions already deployed the binary, skip the first command.
+
+```bash
+sudo mv /opt/dmcheck/dmcheck.new /opt/dmcheck/dmcheck
+sudo systemctl daemon-reload
+sudo systemctl restart dmcheck
+sudo systemctl is-active dmcheck
+```
+
+Check the home page and confirm that `/robots.txt` points to your own sitemap.
+
 ### 1. VPS prerequisites
 
 - Ubuntu 20.04+ with Nginx installed
@@ -230,7 +260,7 @@ if ! sudo test -e /opt/dmcheck/dmcheck.env; then
 fi
 ```
 
-On your development machine, build and upload the Linux amd64 binary from the repository root. Skip this step if the release workflow supplies the binary.
+On your development machine, build and upload the Linux amd64 binary from the source directory. Skip this step if GitHub Actions deploys it.
 
 ```bash
 CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -ldflags="-s -w" -o dmcheck .
@@ -276,11 +306,11 @@ Configure the deployment secrets under Settings → Secrets → Actions in your 
 | `VPS_USER`    | `deployer`                 |
 | `VPS_SSH_KEY` | Private key for SSH access |
 
-The [release workflow](.github/workflows/deploy.yml) uploads only the `linux/amd64` binary and restarts the service. The operator manages `/opt/dmcheck/dmcheck.env` and the default database `/opt/dmcheck/data/dmcheck-tokens.sqlite` on the server. After a restart, operators sign in again. Tokens and revocations persist in the database.
+The [deployment workflow](.github/workflows/deploy.yml) uploads only the `linux/amd64` binary and restarts the service. The operator manages the systemd unit, `/opt/dmcheck/dmcheck.env` and the default database `/opt/dmcheck/data/dmcheck-tokens.sqlite` on the server. After a restart, operators sign in again. Tokens and revocations persist in the database.
 
 ### 5. Environment variables on VPS
 
-Replace the sample `SITE_URL` with your site's URL. This example configures web features only. To enable the API, follow the [operator guide](docs/api.md) and add the API settings to the same file.
+Replace the sample `SITE_URL` with your site's URL. This example enables price comparison and leaves the API off. To enable the API, follow the [operator guide](docs/api.md) and add the API settings to the same file.
 
 ```bash
 sudo nano /opt/dmcheck/dmcheck.env

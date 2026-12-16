@@ -6,7 +6,7 @@ To explore requests and responses, run dmcheck and open the [local playground](h
 
 | Route | Disabled by default | Enabled |
 | --- | --- | --- |
-| `/api.html` | Offline simulation | Same simulation, with a contact link if `API_CONTACT` is valid |
+| `/api.html` | Offline simulation | Same simulation. A valid `API_CONTACT` appears only when private beta mode is off |
 | `/admin/tokens` | 404 | The operator signs in with the admin key to issue, list and revoke tokens |
 | `POST /api/v1/check` | 404 | Every call requires a bearer token from this instance |
 
@@ -108,6 +108,8 @@ For an uncached name, the server queries the configured WHOIS host. It retries a
 | HTTP 200 contains `unknown` | Inspect each item's `error`. Correct invalid names and unsupported suffixes first. An inconclusive result does not imply availability |
 
 ## 5. Persistence and upgrades
+
+**Upgrading from V1.0?** That release had no developer API or tokens to migrate. Follow the [server upgrade steps](../README.md#upgrade-v1-0). The API stays off until you enable it. The legacy settings below apply only to installations that used an interim build with those settings.
 
 - **Storage** — SQLite is embedded. Relative paths resolve from the working directory. With the [provided service](../deploy/dmcheck.service), the default is `/opt/dmcheck/data/dmcheck-tokens.sqlite`. Use a private, persistent directory writable by the service, outside `static/`, `adminui/` and `config/`. Use a regular file with mode `0600`. Symlinks and files with group or other permissions are rejected.
 - **Backups** — Protect the database and its backups. It stores hashes of the token and issuance request ID, a record ID, note, token ending and timestamps. Restoring an older backup can reactivate tokens revoked since it was taken. Reconcile revocations before restoring access.
